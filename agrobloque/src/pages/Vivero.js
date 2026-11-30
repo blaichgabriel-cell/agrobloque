@@ -438,6 +438,20 @@ export default function Vivero() {
           { n: detalle.bandejas || 0, texto: 'bandejas', uno: 'bandeja' },
           { solo: `Germinación ${pct(detalle.germinadas, detalle.cantidad_semillas)}%` },
         ]) : null}
+        pinned={detalle ? (() => {
+          const germ = Math.min(100, pct(detalle.germinadas, detalle.cantidad_semillas))
+          return (
+            <div className="viv-pin" data-state={detalle.estado}>
+              <span className="viv-pin__estado">{detalle.estado}</span>
+              <div className="viv-pin__germ" style={{ '--p': germ }}>
+                <span className="viv-pin__etq">Germinación</span>
+                <span className="viv-pin__barra" role="img" aria-label={`Germinación ${germ}%`}><b /></span>
+                <span className="viv-pin__cifra"><strong>{germ}%</strong><small>{Number(detalle.germinadas || 0).toLocaleString('es-PY')} de {Number(detalle.cantidad_semillas || 0).toLocaleString('es-PY')}</small></span>
+              </div>
+              <span className="viv-pin__trat" title="Tratamientos registrados" aria-label={`${tratamientos.length} tratamientos registrados`}><i className="ti ti-first-aid-kit" aria-hidden="true" /><b>{tratamientos.length}</b></span>
+            </div>
+          )
+        })() : null}
       >{() => detalle && <>
         <dl className="apple-kv">
           {[

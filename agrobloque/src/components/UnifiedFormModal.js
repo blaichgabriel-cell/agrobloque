@@ -3,7 +3,8 @@ import { Modal, Notice } from './UI'
 
 // Formato único de las ventanas de carga y edición («Apple Spatial Glass»):
 //   · cabecera fija con ícono degradado por módulo, título y botón X,
-//   · cuerpo compacto con scroll propio,
+//   · franja fija opcional bajo la cabecera (`pinned`: estado o progreso que no debe irse con el scroll),
+//   · cuerpo compacto con scroll propio (el borde inferior se funde mientras queda contenido abajo),
 //   · pie fijo con micro-resumen en vivo, Cancelar y el botón principal (Ctrl/Cmd + Enter),
 //   · en escritorio es un diálogo centrado de 680 px; en móvil (< 768 px) sube desde abajo como hoja nativa.
 // La lógica de guardado sigue en cada pantalla: este componente solo pone la interfaz y la animación de salida.
@@ -40,14 +41,16 @@ export default function UnifiedFormModal({
   secondary = null,
   error = '',
   label = '',
+  pinned = null,
   children,
 }) {
   const [presente, setPresente] = useState(open)
   const vista = useRef(null)
   const raiz = useRef(null)
   const temporizador = useRef(0)
+  const cuerpo = useRef(null)
   // `children` puede ser una función: así el cuerpo solo se arma mientras la ventana está abierta.
-  const actual = open ? { tone, icon, eyebrow, title, subtitle, summary, submitLabel, cancelLabel, secondary, error, label, children: typeof children === 'function' ? children() : children } : null
+  const actual = open ? { tone, icon, eyebrow, title, subtitle, summary, submitLabel, cancelLabel, secondary, error, label, pinned, children: typeof children === 'function' ? children() : children } : null
   // Mientras se anima la salida se muestra la última vista abierta: la pantalla ya pudo vaciar su formulario.
   if (open) vista.current = actual
 
@@ -67,6 +70,20 @@ export default function UnifiedFormModal({
     temporizador.current = window.setTimeout(() => setPresente(false), reducirMovimiento() ? 0 : SALIDA_MS)
     return () => window.clearTimeout(temporizador.current)
   }, [open])
+
+  // Marca si queda contenido por debajo del borde: el CSS funde ese borde para avisar que se puede seguir bajando.
+  useEffect(() => {
+    const el = cuerpo.current
+    if (!el) return undefined
+    const medir = () => { el.dataset.masAbajo = el.scrollHeight - el.clientHeight - el.scrollTop > 6 ? '1' : '0' }
+    medir()
+    el.addEventListener('scroll', medir, { passive:true })
+    const tamano = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(medir) : null
+    tamano?.observe(el)
+    const cambios = new MutationObserver(medir)
+    cambios.observe(el, { childList:true, subtree:true })
+    return () => { el.removeEventListener('scroll', medir); tamano?.disconnect(); cambios.disconnect() }
+  }, [open, presente])
 
   if (!open && !presente) return null
   const v = open ? actual : vista.current
@@ -92,7 +109,8 @@ export default function UnifiedFormModal({
           </div>
           <button type="button" className="apple-modal__close" aria-label="Cerrar" onClick={onClose} disabled={busy || cerrando}><i className="ti ti-x" aria-hidden="true" /></button>
         </header>
-        <div className="apple-modal__body">{v.children}</div>
+        {v.pinned && <div className="apple-modal__pinned">{v.pinned}</div>}
+        <div className="apple-modal__body" ref={cuerpo}>{v.children}</div>
         {v.error && <div className="apple-modal__error"><Notice tone="error">{v.error}</Notice></div>}
         <footer className="apple-modal__foot">
           <div className="apple-modal__summary" aria-live="polite">{v.summary}</div>
