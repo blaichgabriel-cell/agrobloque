@@ -7,6 +7,7 @@ import { useCan } from '../lib/RoleContext'
 import UnifiedFormModal, { ModalSection, ModalGrid, ModalField, ModalGroup, DateQuickField, ChoiceChips, BlockChips, resumenPie, fechaIso } from '../components/UnifiedFormModal'
 import { useConfirmar } from '../components/ModalConfirm'
 import { toast } from 'sonner'
+import { useAccionNueva } from '../lib/useAccionNueva'
 
 // Tipos que se eligen al cargar un costo a mano (valor guardado en `costos.tipo`).
 const TIPOS_COSTO = [
@@ -95,14 +96,13 @@ export default function Costos({ campoActivo, isGuest = false }) {
   useEffect(() => { setBloqueFiltro('') }, [campoSel?.id])
   useEffect(() => { if (campoSel) { fetchBloques(); fetchCostos() } }, [campoSel, periodo])
   useEffect(() => { setVisibles(POR_PAGINA) }, [periodo, bloqueFiltro, busqueda, campoSel?.id])
-  useEffect(() => {
-    if (!campoSel || typeof window === 'undefined') return
+  // El «+» de la barra inferior llega con ?nuevo=1; la ficha de un bloque, con ?nuevo=1&bloque=…&plantacion=… (ya elegidos).
+  useAccionNueva(() => {
     const params = new URLSearchParams(window.location.search)
-    if (params.get('nuevo') === '1') {
-      setForm(f => ({ ...f, bloque_id:params.get('bloque') || '', plantacion_id:params.get('plantacion') || '' }))
-      setModal(true)
-    }
-  }, [campoSel])
+    setError('')
+    setForm({ ...formVacio(), bloque_id:params.get('bloque') || '', plantacion_id:params.get('plantacion') || '' })
+    setModal(true)
+  }, { permitido: can.create || can.edit, listo: Boolean(campoSel) })
 
   const fetchCampos = async () => {
     const { data } = await supabase.from('campos').select('*').order('nombre')

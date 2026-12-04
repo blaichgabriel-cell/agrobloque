@@ -10,6 +10,7 @@ import { useCan } from '../lib/RoleContext'
 import { ajustarStockSeguro, textoFaltantes } from '../lib/inventory'
 import { categoriaProducto } from '../lib/productCategories'
 import { useNavigate } from 'react-router-dom'
+import { useAccionNueva } from '../lib/useAccionNueva'
 
 const TIPOS = {
   fumigacion: { label:'Fumigación', icon:'ti-spray',   color:'#e07b00', bg:'#fff3e8' },
@@ -168,22 +169,6 @@ export default function Fumigaciones({ campoActivo = null }) {
     return () => media.removeEventListener?.('change', actualizarVista)
   }, [])
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return
-    const params = new URLSearchParams(window.location.search)
-    const campoId = params.get('campo') || ''
-    const bloqueId = params.get('bloque') || ''
-    if (params.get('nuevo') !== '1' || !campoId || !bloqueId) return
-
-    const abrirDesdeBloque = async () => {
-      await fetchBloques(campoId)
-      setForm({ ...formVacio(), fecha:fechaLocal(), campo_id:campoId, bloques_ids:[bloqueId], bloques_tanques:{ [bloqueId]:'1' }, bloques_litros:{} })
-      setDetalle(null)
-      setModal(true)
-    }
-    abrirDesdeBloque()
-  }, [])
-
   const fetchFumigaciones = async () => {
     setLoading(true)
     const { data, error } = await supabase.from('fumigaciones')
@@ -265,6 +250,20 @@ export default function Fumigaciones({ campoActivo = null }) {
     setModal(true)
     if (campoId) fetchBloques(campoId)
   }
+  const abrirDesdeBloque = async (campoId, bloqueId) => {
+    await fetchBloques(campoId)
+    setForm({ ...formVacio(), fecha:fechaLocal(), campo_id:campoId, bloques_ids:[bloqueId], bloques_tanques:{ [bloqueId]:'1' }, bloques_litros:{} })
+    setDetalle(null)
+    setModal(true)
+  }
+  // El «+» de la barra inferior llega con ?nuevo=1; la ficha de un bloque, con ?nuevo=1&campo=…&bloque=… (el bloque ya elegido).
+  useAccionNueva(() => {
+    const params = new URLSearchParams(window.location.search)
+    const campoId = params.get('campo') || ''
+    const bloqueId = params.get('bloque') || ''
+    if (campoId && bloqueId) abrirDesdeBloque(campoId, bloqueId)
+    else abrirNuevo()
+  }, { permitido: can.create && !isGuest, listo: !loading && campos.length > 0 })
   const parseProductoForm = (fp, tipo) => {
     const match = String(fp.dosis || '').match(/^\s*([\d.,]+)\s*([a-zA-Z]+)?/)
     return {

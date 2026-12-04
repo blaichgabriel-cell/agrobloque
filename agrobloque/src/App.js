@@ -9,6 +9,7 @@ import Onboarding from './pages/Onboarding'
 import NavBar from './components/NavBar'
 import { MobileHeader } from './components/MobileChrome'
 import { canAccessModule, filterTabsByRole, normalizeRole } from './lib/permissions'
+import { MENU_GRUPOS } from './lib/modulos'
 import { textoErrorProfesional } from './lib/errors'
 import { Toaster } from 'sonner'
 import TaskNotifications from './components/TaskNotifications'
@@ -285,11 +286,8 @@ function DesktopSidebar({ isGuest = false, role, organization = DEFAULT_ORGANIZA
     }).catch(() => {})
     return () => window.removeEventListener('agrobloque:alertas-conteo', sincronizarConteo)
   }, [role?.email, modo])
-  const groups = [
-    { title: 'CAMPO', paths: ['/', '/mapa', '/agenda', '/notas', '/calendario', '/vivero'] },
-    { title: 'OPERACIÓN', paths: ['/cosecha', '/fumigaciones', '/fertilizaciones', '/inventario', '/asistencia'] },
-    { title: 'GESTIÓN', paths: ['/ventas', '/costos', '/rentabilidad', '/contabilidad', '/cuentas-pagar', '/reportes', '/compradores', '/alertas', '/historial', '/auditoria', '/configuracion'] },
-  ]
+  // Los mismos grupos que usa la hoja «Módulos» del móvil (src/lib/modulos.js).
+  const groups = MENU_GRUPOS.map(({ titulo, paths }) => ({ title: titulo, paths }))
   return <aside className="ag-sidebar" aria-label="Navegación principal">
     <div className={`ag-brand ${marca.logo_url ? '' : 'uses-official-logo'}`}><span className={`ag-brand-mark ${marca.logo_url ? 'has-logo' : 'has-official-logo'}`} aria-hidden="true">{marca.logo_url ? <img src={marca.logo_url} alt="" /> : <BrandLogo alt="" />}</span><div><strong title={marca.nombre}>{marca.nombre || 'AgroBloque'}</strong><small>{modo === 'plataforma' ? 'Panel de plataforma' : 'Gestión agrícola'}</small></div></div>
     <nav className={`ag-sidebar-nav ${cambioDeModo ? 'sb-anim' : ''}`} key={modo} data-modo={modo} aria-label={modo === 'plataforma' ? 'Navegación de la plataforma' : 'Navegación del campo'}>{modo === 'plataforma' ? <section className="ag-nav-group"><h2>PLATAFORMA · SUPER ADMIN</h2>{PLATAFORMA_ITEMS.map(item => <NavLink end={item.end} key={item.path} to={item.path} className="ag-nav-link"><span className="ag-nav-icon" data-tone="finanzas" aria-hidden="true"><MenuIcon icon={item.icon} size={17} color="currentColor" /></span><span>{item.label}</span></NavLink>)}</section> : <>{contexto.activo && <div className="sb-soporte" role="status"><span className="sb-soporte__etiqueta"><i className="ti ti-shield-check" aria-hidden="true" />{contexto.propia ? 'MODO DEMOSTRACIÓN' : 'MODO SOPORTE'}</span><b title={contexto.organizacion_nombre}>{contexto.organizacion_nombre}</b>{campo && <span className="sb-soporte__campo"><i className="ti ti-map-2" aria-hidden="true" />{campo}</span>}<button type="button" onClick={volver} disabled={saliendo}><i className="ti ti-arrow-left" aria-hidden="true" />Volver al Panel AgroBloque</button></div>}{groups.map(group => {

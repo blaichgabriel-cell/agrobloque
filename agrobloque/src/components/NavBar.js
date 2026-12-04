@@ -1,35 +1,10 @@
 import React, { useEffect, useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { filterTabsByRole } from '../lib/permissions'
-import WorkActions, { availableWork } from './WorkActions'
+import { gruposDeModulos, rutaActiva } from '../lib/modulos'
+import WorkActions, { accionesRapidas } from './WorkActions'
 import { OPERACIONES, OPERACION_STORAGE_KEY, operacionesPermitidas } from './MobileChrome'
 import { useVolverAlPanel } from './Soporte'
-
-// Hoja «Módulos»: todo lo que no tiene pestaña propia, agrupado como en el menú de escritorio.
-const GRUPOS_MODULOS = [
-  { titulo: 'Campo', items: [
-    { path: '/agenda', icon: 'ti-calendar', label: 'Agenda', tone: 'neutral' },
-    { path: '/calendario', icon: 'ti-calendar-month', label: 'Calendario', tone: 'neutral' },
-    { path: '/vivero', icon: 'ti-seeding', label: 'Vivero', tone: 'agua' },
-  ] },
-  { titulo: 'Operación', items: [
-    { path: '/inventario', icon: 'ti-box', label: 'Inventario', tone: 'neutral' },
-    { path: '/asistencia', icon: 'ti-users', label: 'Asistencia', tone: 'neutral' },
-    { path: '/ventas', icon: 'ti-cash-register', label: 'Ventas', tone: 'finanzas' },
-    { path: '/compradores', icon: 'ti-building-store', label: 'Compradores', tone: 'finanzas' },
-  ] },
-  { titulo: 'Gestión', items: [
-    { path: '/contabilidad', icon: 'ti-calculator', label: 'Contabilidad', tone: 'finanzas' },
-    { path: '/costos', icon: 'ti-coin', label: 'Costos', tone: 'finanzas' },
-    { path: '/rentabilidad', icon: 'ti-chart-line', label: 'Rentabilidad', tone: 'finanzas' },
-    { path: '/alertas', icon: 'ti-bell-ringing', label: 'Alertas', tone: 'alerta' },
-    { path: '/cuentas-pagar', icon: 'ti-receipt-2', label: 'Cuentas a pagar', tone: 'finanzas' },
-    { path: '/reportes', icon: 'ti-chart-bar', label: 'Reportes', tone: 'finanzas' },
-    { path: '/historial', icon: 'ti-timeline', label: 'Historial', tone: 'neutral' },
-    { path: '/auditoria', icon: 'ti-history', label: 'Auditoría', tone: 'neutral' },
-    { path: '/configuracion', icon: 'ti-settings', label: 'Configuración', tone: 'neutral' },
-  ] },
-]
 
 // Modo Plataforma (administradores generales sin empresa abierta): solo las 5 vistas del panel.
 const plataformaTabs = [
@@ -40,8 +15,22 @@ const plataformaTabs = [
   { path: '/plataforma/equipo', icon: 'ti-shield-lock', label: 'Equipo' },
 ]
 
+const SALIDA_HOJA_MS = 240
+
 const leerOperacion = () => {
   try { return window.localStorage.getItem(OPERACION_STORAGE_KEY) } catch (e) { return null }
+}
+
+// Mantiene la hoja montada mientras dura su animación de salida: `cerrando` es verdadero durante ese tiempo.
+function usePresencia(abierto, ms) {
+  const [montado, setMontado] = useState(abierto)
+  useEffect(() => {
+    if (abierto) { setMontado(true); return undefined }
+    const sinMovimiento = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const espera = window.setTimeout(() => setMontado(false), sinMovimiento ? 0 : ms)
+    return () => window.clearTimeout(espera)
+  }, [abierto, ms])
+  return { visible: abierto || montado, cerrando: !abierto && montado }
 }
 
 export default function NavBar({ isGuest = false, role, modo = 'campo', isPlatformAdmin = false, contexto = { activo: false } }) {
@@ -49,13 +38,18 @@ export default function NavBar({ isGuest = false, role, modo = 'campo', isPlatfo
   const location = useLocation()
   const [showMore, setShowMore] = useState(false)
   const [work, setWork] = useState(false)
+  const { visible: hojaVisible, cerrando } = usePresencia(showMore, SALIDA_HOJA_MS)
   const { volver, ocupado: volviendo } = useVolverAlPanel()
   const ruta = location.pathname
   const operaciones = operacionesPermitidas(role)
-  const grupos = GRUPOS_MODULOS.map(grupo => ({ ...grupo, items: filterTabsByRole(grupo.items, role, isGuest) })).filter(grupo => grupo.items.length)
-  const enModulos = grupos.some(grupo => grupo.items.some(item => ruta === item.path || ruta.startsWith(`${item.path}/`)))
+  // Hoja «Módulos»: TODOS los módulos del rol, agrupados como en el menú de escritorio.
+  const grupos = gruposDeModulos(role, isGuest)
+  const actual = grupos.flatMap(grupo => grupo.items).find(item => rutaActiva(item.path, ruta))
   const puedeBloques = filterTabsByRole([{ path: '/mapa' }], role, isGuest).length > 0
-  const canWork = availableWork(role, isGuest).length > 0
+  const canWork = accionesRapidas(role, isGuest).length > 0
+  // La pestaña «Módulos» se marca activa solo cuando estás en una pantalla que no tiene pestaña propia.
+  const enOtraPestana = ruta === '/' || ruta === '/mapa' || ruta.startsWith('/bloque/') || OPERACIONES.some(op => op.path === ruta)
+  const enModulos = !enOtraPestana && Boolean(actual)
 
   useEffect(() => { setShowMore(false) }, [ruta])
   useEffect(() => {
@@ -65,6 +59,7 @@ export default function NavBar({ isGuest = false, role, modo = 'campo', isPlatfo
     return () => window.removeEventListener('keydown', close)
   }, [showMore])
 
+  // Elegir un módulo navega al instante; la hoja se desliza hacia abajo mientras la pantalla nueva ya carga.
   const go = path => { setShowMore(false); navigate(path) }
   const irOperacion = () => {
     const guardada = leerOperacion()
@@ -77,31 +72,38 @@ export default function NavBar({ isGuest = false, role, modo = 'campo', isPlatfo
   </nav>
 
   const tab = (clave, { icono, etiqueta, activa, onClick, extra = {} }) => <button type="button" key={clave} aria-current={activa ? 'page' : undefined} onClick={onClick} {...extra}><i className={'ti ' + icono} aria-hidden="true" /><span>{etiqueta}</span></button>
+  const estado = cerrando ? 'cerrando' : 'abierto'
 
   return <>
-    {showMore && <button type="button" className="ag-more-backdrop" aria-label="Cerrar menú" onClick={() => setShowMore(false)} />}
-    {showMore && <section id="ag-more-menu" className="ag-more-menu ag-modulos" aria-label="Módulos">
-      <h2>Módulos</h2>
+    {hojaVisible && <button type="button" className="ag-more-backdrop" data-estado={estado} aria-label="Cerrar menú" tabIndex={-1} onClick={() => setShowMore(false)} />}
+    {hojaVisible && <section id="ag-more-menu" className="ag-more-menu ag-modulos" data-estado={estado} role="dialog" aria-label="Módulos">
+      <header className="ag-modulos__cabeza">
+        <h2>Módulos</h2>
+        {actual && <p className="ag-modulos__donde" data-tone={actual.tone}><i className={'ti ' + actual.icon} aria-hidden="true" /><span>Estás en <strong>{actual.label}</strong></span></p>}
+      </header>
       {isPlatformAdmin && <button type="button" className="ag-modulos__panel" disabled={volviendo} onClick={() => { setShowMore(false); if (contexto.activo) volver(); else navigate('/plataforma') }}>
         <span className="ag-modulos__icono" data-tone="finanzas" aria-hidden="true"><i className="ti ti-building-community" /></span>
-        <span><strong>Panel AgroBloque</strong><small>{contexto.activo ? 'Salir de esta empresa y volver al panel' : 'Empresas, soporte y planes'}</small></span>
+        <span><strong>{contexto.activo ? 'Volver al Panel AgroBloque' : 'Panel AgroBloque'}</strong><small>{contexto.activo ? 'Salir de esta empresa y volver al panel' : 'Empresas, soporte y planes'}</small></span>
         <i className="ti ti-chevron-right" aria-hidden="true" />
       </button>}
       {grupos.map(grupo => <div className="ag-modulos__grupo" key={grupo.titulo}>
         <h3>{grupo.titulo}</h3>
-        <div>{grupo.items.map(item => <button type="button" key={item.path} aria-current={ruta === item.path ? 'page' : undefined} onClick={() => go(item.path)}>
-          <span className="ag-modulos__icono" data-tone={item.tone} aria-hidden="true"><i className={'ti ' + item.icon} /></span>
-          <span>{item.label}</span>
-        </button>)}</div>
+        <div>{grupo.items.map(item => {
+          const aqui = actual?.path === item.path
+          return <button type="button" key={item.path} data-tone={item.tone} aria-current={aqui ? 'page' : undefined} onClick={() => go(item.path)}>
+            <span className="ag-modulos__icono" aria-hidden="true"><i className={'ti ' + item.icon} /></span>
+            <span className="ag-modulos__etiqueta">{item.label}</span>
+          </button>
+        })}</div>
       </div>)}
     </section>}
     <nav className="ag-bottom-nav ag-tabbar" aria-label="Navegación principal">
       {tab('inicio', { icono: 'ti-home', etiqueta: 'Inicio', activa: ruta === '/', onClick: () => go('/') })}
       {puedeBloques && tab('bloques', { icono: 'ti-layout-grid', etiqueta: 'Bloques', activa: ruta === '/mapa' || ruta.startsWith('/bloque/'), onClick: () => go('/mapa') })}
-      {canWork && <button type="button" className="ag-nav-create" aria-label="Acción rápida: registrar trabajo" aria-haspopup="dialog" onClick={() => { setShowMore(false); setWork(true) }}><i className="ti ti-plus" aria-hidden="true" /><span>Registrar</span></button>}
+      {canWork && <button type="button" className="ag-nav-create" aria-label="Acciones rápidas: registrar" aria-haspopup="dialog" onClick={() => { setShowMore(false); setWork(true) }}><i className="ti ti-plus" aria-hidden="true" /><span>Registrar</span></button>}
       {operaciones.length > 0 && tab('operacion', { icono: 'ti-tractor', etiqueta: 'Operación', activa: OPERACIONES.some(op => op.path === ruta), onClick: irOperacion })}
       {grupos.length > 0 && tab('modulos', { icono: showMore ? 'ti-x' : 'ti-grid-dots', etiqueta: 'Módulos', activa: showMore || enModulos, onClick: () => setShowMore(value => !value), extra: { 'aria-controls': 'ag-more-menu', 'aria-expanded': showMore } })}
     </nav>
-    <WorkActions open={work} role={role} isGuest={isGuest} onClose={() => setWork(false)} />
+    <WorkActions variante="rapida" open={work} role={role} isGuest={isGuest} onClose={() => setWork(false)} />
   </>
 }
