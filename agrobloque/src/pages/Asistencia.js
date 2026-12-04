@@ -55,6 +55,8 @@ export default function Asistencia() {
   const [modalEditarAdelanto, setModalEditarAdelanto] = useState(null)
   const [modalPersonal, setModalPersonal] = useState(false)
   const [nombrePersonal, setNombrePersonal] = useState('')
+  const [personalEditando, setPersonalEditando] = useState(null)
+  const [nombrePersonalEditado, setNombrePersonalEditado] = useState('')
   const [savingPersonal, setSavingPersonal] = useState(false)
   const [formAdelanto, setFormAdelanto] = useState({ monto:'', descripcion:'' })
   const [formEditarAdelanto, setFormEditarAdelanto] = useState({ monto:'', descripcion:'' })
@@ -142,6 +144,63 @@ export default function Asistencia() {
       toast.success('Persona sacada de la lista', { description: operario.nombre })
     } catch (e) {
       setError(`No se pudo sacar a ${operario.nombre}: ${e.message || 'error sin detalle'}`)
+    }
+    setSavingPersonal(false)
+  }
+
+  const comenzarEdicionPersonal = (operario) => {
+    setError('')
+    setPersonalEditando(operario.id)
+    setNombrePersonalEditado(operario.nombre)
+  }
+
+  const cancelarEdicionPersonal = () => {
+    setPersonalEditando(null)
+    setNombrePersonalEditado('')
+  }
+
+  const guardarNombrePersonal = async (operario) => {
+    const nombre = nombrePersonalEditado.trim()
+    if (!nombre || nombre === operario.nombre) {
+      cancelarEdicionPersonal()
+      return
+    }
+    setSavingPersonal(true)
+    setError('')
+    try {
+      const { error } = await supabase.from('operarios').update({ nombre }).eq('id', operario.id)
+      if (error) throw error
+      setOperarios(prev => prev.map(op => op.id === operario.id ? { ...op, nombre } : op))
+      cancelarEdicionPersonal()
+      toast.success('Nombre actualizado', { description: nombre })
+    } catch (e) {
+      setError(`No se pudo editar a ${operario.nombre}: ${e.message || 'error sin detalle'}`)
+    }
+    setSavingPersonal(false)
+  }
+
+  const moverPersonal = async (indice, direccion) => {
+    const destino = indice + direccion
+    if (destino < 0 || destino >= operarios.length || savingPersonal) return
+
+    const anterior = operarios
+    const reordenados = [...operarios]
+    ;[reordenados[indice], reordenados[destino]] = [reordenados[destino], reordenados[indice]]
+    const normalizados = reordenados.map((op, posicion) => ({ ...op, orden: posicion + 1 }))
+    setOperarios(normalizados)
+    setSavingPersonal(true)
+    setError('')
+
+    try {
+      const resultados = await Promise.all(normalizados.map(op =>
+        supabase.from('operarios').update({ orden: op.orden }).eq('id', op.id)
+      ))
+      const fallo = resultados.find(resultado => resultado.error)
+      if (fallo) throw fallo.error
+      toast.success('Orden actualizado')
+    } catch (e) {
+      setOperarios(anterior)
+      setError(`No se pudo cambiar el orden: ${e.message || 'error sin detalle'}`)
     }
     setSavingPersonal(false)
   }
@@ -474,7 +533,7 @@ export default function Asistencia() {
         icon="ti-users"
         eyebrow="Asistencia"
         title={`Personal de ${campoActivo?.nombre || 'este campo'}`}
-        subtitle="Agregá personas nuevas o sacá de la lista a quienes ya no trabajan aquí."
+        subtitle="Agregá personas, corregí sus nombres o acomodalas en el orden que prefieras."
         label="Administrar personal"
         busy={savingPersonal}
         onClose={() => setModalPersonal(false)}
@@ -491,15 +550,39 @@ export default function Asistencia() {
         <ModalSection title={`En la lista (${operarios.length})`} icon="ti-list">
           {operarios.length === 0 ? <p className="apple-empty">Todavía no hay personal en este campo.</p> : (
             <div className="apple-list">
-              {operarios.map(op => (
+              {operarios.map((op, indice) => (
                 <div className="apple-list__row" key={op.id}>
-                  <div className="apple-list__main"><strong>{op.nombre}</strong></div>
-                  <div className="apple-list__actions"><button type="button" className="apple-mini-btn apple-mini-btn--danger" onClick={() => sacarPersonal(op)} disabled={savingPersonal}>Sacar</button></div>
+                  <div className="apple-list__main">
+                    {personalEditando === op.id ? (
+                      <input
+                        className="apple-control"
+                        value={nombrePersonalEditado}
+                        onChange={e => setNombrePersonalEditado(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') { e.preventDefault(); guardarNombrePersonal(op) }
+                          if (e.key === 'Escape') cancelarEdicionPersonal()
+                        }}
+                        autoFocus
+                        aria-label={`Editar nombre de ${op.nombre}`}
+                      />
+                    ) : <strong>{op.nombre}</strong>}
+                  </div>
+                  <div className="apple-list__actions">
+                    {personalEditando === op.id ? <>
+                      <button type="button" className="apple-mini-btn apple-mini-btn--ok" onClick={() => guardarNombrePersonal(op)} disabled={savingPersonal || !nombrePersonalEditado.trim()}>Guardar</button>
+                      <button type="button" className="apple-mini-btn" onClick={cancelarEdicionPersonal} disabled={savingPersonal}>Cancelar</button>
+                    </> : <>
+                      <button type="button" className="apple-mini-btn" onClick={() => moverPersonal(indice, -1)} disabled={savingPersonal || indice === 0} aria-label={`Subir a ${op.nombre}`} title="Subir">↑</button>
+                      <button type="button" className="apple-mini-btn" onClick={() => moverPersonal(indice, 1)} disabled={savingPersonal || indice === operarios.length - 1} aria-label={`Bajar a ${op.nombre}`} title="Bajar">↓</button>
+                      <button type="button" className="apple-mini-btn" onClick={() => comenzarEdicionPersonal(op)} disabled={savingPersonal}>Editar</button>
+                      <button type="button" className="apple-mini-btn apple-mini-btn--danger" onClick={() => sacarPersonal(op)} disabled={savingPersonal}>Sacar</button>
+                    </>}
+                  </div>
                 </div>
               ))}
             </div>
           )}
-          <p className="apple-note">Al sacar una persona no se borran sus registros anteriores.</p>
+          <p className="apple-note">Usá las flechas para cambiar el orden. Editar el nombre o sacar una persona no borra sus registros anteriores.</p>
         </ModalSection>
       </>}</UnifiedFormModal>
 
