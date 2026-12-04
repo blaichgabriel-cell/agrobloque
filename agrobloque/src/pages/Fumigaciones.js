@@ -936,7 +936,7 @@ export default function Fumigaciones({ campoActivo = null }) {
                 const bloque = bloques.find(b => b.id === bloqueId)
                 const compartido = form.distribucion === 'compartido' && !form.id
                 return <label className="apple-mini" key={bloqueId}>
-                  <b title={bloque?.codigo || ''}>{bloque?.codigo || '—'}</b>
+                  <b title={bloque?.codigo || ''}>{bloque?.codigo || '—'}<small className="apple-mini__crop"><i className="ti ti-leaf" aria-hidden="true" />{getCultivoBloque(bloque) || 'Sin cultivo'}</small></b>
                   <input className="apple-bare" type="text" inputMode={compartido ? 'decimal' : 'numeric'} enterKeyHint="next" aria-label={`${compartido ? 'Litros' : 'Tanques'} del bloque ${bloque?.codigo || ''}`} value={(compartido ? form.bloques_litros?.[bloqueId] : form.bloques_tanques?.[bloqueId]) || ''} onWheel={e => e.currentTarget.blur()} onChange={e => compartido ? actualizarLitrosBloque(bloqueId, e.target.value) : actualizarTanquesBloque(bloqueId, e.target.value)} placeholder={compartido ? 'L' : '0'} />
                 </label>
               })}

@@ -222,8 +222,10 @@ export function BlockChips({ bloques, seleccionados, onToggle, onSelectAll, onCl
         {visibles.map(b => {
           const cultivo = cultivoDe(b)
           const activo = seleccionados.includes(b.id)
-          return <button type="button" key={b.id} className={`apple-block${cultivo || neutral ? '' : ' is-empty'}`} aria-pressed={activo} title={neutral ? b.codigo : `${b.codigo}${cultivo ? ` · ${cultivo}` : ' · Sin cultivo'}`} onClick={() => onToggle(b.id)}>
-            <span>{b.codigo}</span>{activo && <i className="ti ti-check" aria-hidden="true" />}
+          return <button type="button" key={b.id} className={`apple-block${cultivo || neutral ? '' : ' is-empty'}`} aria-label={neutral ? `Bloque ${b.codigo}` : `Bloque ${b.codigo}. Cultivo: ${cultivo || 'sin cultivo'}`} aria-pressed={activo} title={neutral ? b.codigo : `${b.codigo}${cultivo ? ` · ${cultivo}` : ' · Sin cultivo'}`} onClick={() => onToggle(b.id)}>
+            <span className="apple-block__code">{b.codigo}</span>
+            {!neutral && <small className="apple-block__crop"><i className="ti ti-leaf" aria-hidden="true" />{cultivo || 'Sin cultivo'}</small>}
+            {activo && <i className="ti ti-check apple-block__check" aria-hidden="true" />}
           </button>
         })}
       </div>
