@@ -29,8 +29,8 @@ const RUBROS = [
 ]
 const rubro = (key) => RUBROS.find(r => r.key === key) || RUBROS[4]
 const rubroDeTipo = (tipo) => (tipo === 'insumos' ? 'insumos' : tipo === 'mano_obra' ? 'mano_obra' : 'operativos')
-const rubroDeConsumo = (origen) => (/fertiliz/.test(origen || '') ? 'fertilizantes' : 'agroquimicos')
-const detalleDeConsumo = (origen) => (/fertiliz/.test(origen || '') ? 'Consumo en fertilización' : /fumig/.test(origen || '') ? 'Consumo en fumigación' : 'Consumo de inventario')
+const rubroDeConsumo = (origen) => (/fertiliz|abono_base/.test(origen || '') ? 'fertilizantes' : 'agroquimicos')
+const detalleDeConsumo = (origen) => (/abono_base/.test(origen || '') ? 'Abono de base del cultivo' : /fertiliz/.test(origen || '') ? 'Consumo en fertilización' : /fumig/.test(origen || '') ? 'Consumo en fumigación' : 'Consumo de inventario')
 
 const PERIODOS = [['mes', 'Este mes'], ['trimestre', 'Últimos 3 meses'], ['total', 'Todo']]
 

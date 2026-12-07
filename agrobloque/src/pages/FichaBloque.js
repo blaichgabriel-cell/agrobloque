@@ -10,6 +10,7 @@ import { supabase } from '../lib/supabase'
 import { registrarAuditoria } from '../lib/audit'
 import { formatLocaleInteger, parseLocaleInteger } from '../lib/numbers'
 import { useCan } from '../lib/RoleContext'
+import { esAbonoBase } from '../lib/productCategories'
 import NotasPanel from '../components/NotasPanel'
 
 const diasDesde = (fecha) => {
@@ -18,6 +19,19 @@ const diasDesde = (fecha) => {
 }
 const fmtGs = (n) => Math.round(Number(n)||0).toLocaleString('es-PY')
 const fmtKg = (n) => { const num=Number(n)||0; return num%1===0 ? num.toLocaleString('es-PY') : num.toLocaleString('es-PY',{minimumFractionDigits:1,maximumFractionDigits:2}) }
+const normalizarNombre = (valor) => String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
+const normalizarUnidad = (unidad) => ({ gramos:'g', gr:'g', ton:'ton', toneladas:'ton' }[String(unidad || '').trim().toLowerCase()] || String(unidad || '').trim())
+const cantidadEnUnidadStock = (cantidad, unidadUso, unidadStock) => {
+  const valor = Number(String(cantidad || '').replace(',', '.')) || 0
+  const uso = normalizarUnidad(unidadUso)
+  const stock = normalizarUnidad(unidadStock)
+  if (uso === stock) return valor
+  if (uso === 'g' && stock === 'kg') return valor / 1000
+  if (uso === 'kg' && stock === 'g') return valor * 1000
+  if (uso === 'ton' && stock === 'kg') return valor * 1000
+  if (uso === 'kg' && stock === 'ton') return valor / 1000
+  return null
+}
 const escapeHtml = (valor) => String(valor ?? '').replace(/[&<>'"]/g, caracter => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' })[caracter])
 const MARCA_FIN_SEMANA = /\s*\[\[semana_fin:(\d{4}-\d{2}-\d{2})\]\]\s*/
 const notasFertilizacionVisibles = (notas = '') => String(notas || '').replace(MARCA_FIN_SEMANA, '').trim()
@@ -126,7 +140,6 @@ export default function FichaBloque() {
   const [cultivosLoading, setCultivosLoading] = useState(false)
   const [plantacionFormError, setPlantacionFormError] = useState('')
   const [errorMuerte, setErrorMuerte] = useState('')
-  const [nuevoAbonoNombre, setNuevoAbonoNombre] = useState('')
   const [abonoRapidoError, setAbonoRapidoError] = useState('')
   const [saving, setSaving] = useState(false)
   const [showQr, setShowQr] = useState(false)
@@ -316,7 +329,7 @@ export default function FichaBloque() {
         const consumos = (consumosResultado.data || []).filter(item => !item.anulado)
         const manuales = (costosResultado.data || []).filter(item => !item.anulada && (!item.plantacion_id || item.plantacion_id === activa.id))
         const fumigaciones = consumos.filter(item => item.origen_tipo === 'consumo_fumigacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
-        const fertilizaciones = consumos.filter(item => item.origen_tipo === 'consumo_fertilizacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
+        const fertilizaciones = consumos.filter(item => ['consumo_fertilizacion', 'consumo_abono_base'].includes(item.origen_tipo)).reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const insumos = consumos.reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const manualesTotal = manuales.reduce((suma, item) => suma + Number(item.monto || 0), 0)
         setCostosCiclo({
@@ -366,38 +379,54 @@ export default function FichaBloque() {
     setCultivos(data || [])
   }
 
-  const fetchAbonos = async () => {
-    const { data } = await supabase.from('abonos').select('*').order('nombre')
-    setAbonos(data || [])
+  const cargarAbonosDisponibles = async (idsConservados = []) => {
+    const [{ data:abonosData, error:abonosError }, { data:productosData, error:productosError }] = await Promise.all([
+      supabase.from('abonos').select('*').order('nombre'),
+      supabase.from('productos').select('id, nombre, unidad, stock_actual, activo, categorias_producto(nombre)').eq('activo', true).order('nombre'),
+    ])
+    const productosBase = (productosData || []).filter(esAbonoBase)
+    const productoPorNombre = new Map(productosBase.map(producto => [normalizarNombre(producto.nombre), producto]))
+    const conservar = new Set(idsConservados)
+    const vistos = new Set()
+    const lista = [...(abonosData || [])]
+      .sort((a, b) => Number(conservar.has(b.id)) - Number(conservar.has(a.id)) || String(a.nombre || '').localeCompare(String(b.nombre || '')))
+      .filter(abono => {
+        const clave = normalizarNombre(abono.nombre)
+        if (!clave || vistos.has(clave)) return false
+        if (!productoPorNombre.has(clave) && !conservar.has(abono.id)) return false
+        vistos.add(clave)
+        return true
+      })
+      .map(abono => ({ ...abono, producto:productoPorNombre.get(normalizarNombre(abono.nombre)) || null }))
+    setAbonos(lista)
+    return { lista, error:abonosError || productosError }
   }
 
   const abrirNuevaPlantacion = async () => {
     setCultivosLoading(true)
-    const [{ data: cultivosData, error: cultivosError }, { data: abonosData, error: abonosError }] = await Promise.all([
+    const [{ data: cultivosData, error: cultivosError }, catalogo] = await Promise.all([
       supabase.from('cultivos').select('*').order('nombre'),
-      supabase.from('abonos').select('*').order('nombre')
+      cargarAbonosDisponibles(),
     ])
     setCultivos(cultivosData || [])
-    setAbonos(abonosData || [])
     setForm({ cultivo_id:'', variedad_texto:'', fecha_siembra:'', cantidad_plantas:'', abonos_ids:[], abonos_cantidades:{} })
     setNuevoCultivoNombre('')
     setCultivoRapidoError(cultivosError ? `No se pudo cargar el catálogo de cultivos: ${cultivosError.message}` : '')
-    setAbonoRapidoError(abonosError ? `No se pudo cargar el catálogo de abonos: ${abonosError.message}` : '')
+    setAbonoRapidoError(catalogo.error ? `No se pudo cargar el catálogo de abonos: ${catalogo.error.message}` : '')
     setCultivosLoading(false)
     setPlantacionFormError('')
     setShowNuevaPlantacion(true)
   }
 
   const abrirEditarPlantacion = async () => {
-    const [{ data: cultivosData }, { data: abonosData }] = await Promise.all([
+    const abIds = abonosPlantacion.map(a => a.abono_id)
+    const [{ data: cultivosData }] = await Promise.all([
       supabase.from('cultivos').select('*').order('nombre'),
-      supabase.from('abonos').select('*').order('nombre')
+      cargarAbonosDisponibles(abIds),
     ])
     setCultivos(cultivosData || [])
-    setAbonos(abonosData || [])
 
     const cultivo = (cultivosData || []).find(c => c.nombre === plantacionActiva?.cultivos?.nombre)
-    const abIds = abonosPlantacion.map(a => a.abono_id)
     const abCants = {}
     abonosPlantacion.forEach(a => {
       abCants[a.abono_id] = a.cantidad || ''
@@ -466,6 +495,67 @@ export default function FichaBloque() {
     alcance: form.abonos_cantidades[`${ab}_alcance`] || 'total',
   }))
 
+  const registrarConsumosAbonoBase = async (plantacionId, items, fecha) => {
+    const conCantidad = (items || []).filter(item => Number(String(item.cantidad || '').replace(',', '.')) > 0)
+    if (!plantacionId || conCantidad.length === 0) return 0
+
+    const ids = conCantidad.map(item => item.abono_id)
+    const [{ data:catalogoAbonos, error:abonosError }, { data:productosData, error:productosError }, { data:yaRegistrados, error:consumosError }] = await Promise.all([
+      supabase.from('abonos').select('id, nombre').in('id', ids),
+      supabase.from('productos').select('id, nombre, unidad, stock_actual, activo, categorias_producto(nombre)').eq('activo', true),
+      supabase.from('consumos_valorizados').select('producto_id').eq('origen_tipo', 'consumo_abono_base').eq('origen_id', plantacionId).eq('anulado', false),
+    ])
+    if (abonosError || productosError || consumosError) throw (abonosError || productosError || consumosError)
+
+    const abonoPorId = new Map((catalogoAbonos || []).map(item => [item.id, item]))
+    const productoPorNombre = new Map((productosData || []).filter(esAbonoBase).map(item => [normalizarNombre(item.nombre), item]))
+    const registrados = new Set((yaRegistrados || []).map(item => item.producto_id))
+    const pendientes = conCantidad.map(item => {
+      const abono = abonoPorId.get(item.abono_id)
+      const producto = productoPorNombre.get(normalizarNombre(abono?.nombre))
+      if (!producto) throw new Error(`${abono?.nombre || 'El abono'} no está activo en Inventario como “Abono de base”.`)
+      const cantidad = cantidadEnUnidadStock(item.cantidad, item.unidad || 'kg', producto.unidad || 'kg')
+      if (cantidad === null) throw new Error(`La unidad de ${abono.nombre} no coincide con la unidad de su inventario.`)
+      return { item, abono, producto, cantidad }
+    }).filter(({ producto }) => !registrados.has(producto.id))
+
+    pendientes.forEach(({ abono, producto, cantidad }) => {
+      if (cantidad > Number(producto.stock_actual || 0)) {
+        throw new Error(`Stock insuficiente de ${abono.nombre}: hay ${fmtKg(producto.stock_actual)} ${producto.unidad || ''} y se cargaron ${fmtKg(cantidad)} ${producto.unidad || ''}.`)
+      }
+    })
+
+    for (const { abono, producto, cantidad } of pendientes) {
+      const { error } = await supabase.rpc('consumir_stock_valorizado', {
+        p_producto_id:producto.id,
+        p_cantidad:cantidad,
+        p_tipo:'consumo_abono_base',
+        p_origen_id:plantacionId,
+        p_plantacion_id:plantacionId,
+        p_bloque_id:id,
+        p_fecha:fecha || fechaIso(0),
+        p_detalle:`Abono de base · ${abono.nombre} · Bloque ${bloque?.codigo || ''}`,
+      })
+      if (error) throw error
+    }
+    return pendientes.length
+  }
+
+  const regularizarAbonosDelCiclo = async () => {
+    if (!plantacionActiva) return
+    setSaving(true)
+    setPlantacionFormError('')
+    try {
+      const cantidad = await registrarConsumosAbonoBase(plantacionActiva.id, abonosPlantacion, plantacionActiva.fecha_siembra)
+      toast.success(cantidad ? 'Abonos agregados al costo' : 'Los abonos ya estaban contabilizados')
+      await fetchData()
+    } catch (error) {
+      setPlantacionFormError(`No se pudieron contabilizar los abonos: ${error.message || 'revisá el inventario.'}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const guardarPlantacionCompatible = async (payload, plantacionId = null) => {
     const ejecutar = (datos) => plantacionId
       ? supabase.from('plantaciones').update(datos).eq('id', plantacionId).select().single()
@@ -496,12 +586,7 @@ export default function FichaBloque() {
     let nueva = null
     let caminoAnterior = false
     try {
-      let abonosIds = [...form.abonos_ids]
-      if (nuevoAbonoNombre.trim()) {
-        const abonoPendienteId = await agregarAbonoRapido()
-        if (!abonoPendienteId) throw new Error('No se pudo agregar el abono escrito.')
-        if (!abonosIds.includes(abonoPendienteId)) abonosIds.push(abonoPendienteId)
-      }
+      const abonosIds = [...form.abonos_ids]
       // Cerrar la plantación activa, crear la nueva y sus abonos, en una sola operación de la base: si algo falla, no cambia nada.
       const { data:atomico, error:atomicoError } = await supabase.rpc('registrar_plantacion', { p:{
         bloque_id:id, cultivo_id:cultivoId, notas:form.variedad_texto ? `Variedad: ${form.variedad_texto}` : null, fecha_siembra:form.fecha_siembra,
@@ -534,6 +619,7 @@ export default function FichaBloque() {
         if (error) throw error
       }
       }
+      await registrarConsumosAbonoBase(nueva?.id, abonosParaBase(abonosIds), form.fecha_siembra)
       setShowNuevaPlantacion(false)
       await registrarAuditoria({ accion:'Registro plantacion', modulo:'Bloque', tabla:'plantaciones', registroId:nueva?.id || '', detalle:`Bloque ${bloque?.codigo || ''}` })
       await fetchData()
@@ -568,6 +654,7 @@ export default function FichaBloque() {
         if (abonosError) throw abonosError
       }
       }
+      await registrarConsumosAbonoBase(plantacionActiva.id, abonosParaBase(form.abonos_ids), form.fecha_siembra)
       setShowEditarPlantacion(false)
       await registrarAuditoria({ accion:'Edito plantacion', modulo:'Bloque', tabla:'plantaciones', registroId:plantacionActiva.id, detalle:`Bloque ${bloque?.codigo || ''}` })
       await fetchData()
@@ -661,30 +748,6 @@ export default function FichaBloque() {
       ...f,
       soluciones: [...f.soluciones, { nombre: siguiente, productos: [{ nombre: '', cantidad: '', unidad: 'kg' }] }]
     }))
-  }
-
-  const agregarAbonoRapido = async () => {
-    const nombre = nuevoAbonoNombre.trim()
-    if (!nombre) return null
-
-    const existente = abonos.find(a => (a.nombre || '').trim().toLowerCase() === nombre.toLowerCase())
-    if (existente) {
-      setForm(f => ({ ...f, abonos_ids: f.abonos_ids.includes(existente.id) ? f.abonos_ids : [...f.abonos_ids, existente.id] }))
-      setNuevoAbonoNombre('')
-      setAbonoRapidoError('')
-      return existente.id
-    }
-
-    const { data, error } = await supabase.from('abonos').insert({ nombre }).select('*').single()
-    if (error) {
-      setAbonoRapidoError(`No se pudo agregar el abono: ${error.message}`)
-      return null
-    }
-    setAbonos(lista => [...lista, data].sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '')))
-    setForm(f => ({ ...f, abonos_ids: [...f.abonos_ids, data.id] }))
-    setNuevoAbonoNombre('')
-    setAbonoRapidoError('')
-    return data.id
   }
 
   const abrirNuevaFertilizacion = () => {
@@ -1440,7 +1503,7 @@ export default function FichaBloque() {
                     <button type="button" onClick={() => setDetalleCostos('fertilizaciones')}><i className="ti ti-leaf" /><small>Fertilizaciones</small><strong>Gs. {fmtGs(costosCiclo.fertilizaciones)}</strong><em>Ver detalle <i className="ti ti-chevron-right" /></em></button>
                     <button type="button" onClick={() => setDetalleCostos('manuales')}><i className="ti ti-receipt" /><small>Gastos directos</small><strong>Gs. {fmtGs(costosCiclo.manuales)}</strong><em>Ver detalle <i className="ti ti-chevron-right" /></em></button>
                   </div>}
-                  <div className="block-cost-card__foot"><span>Incluye insumos consumidos y gastos asignados a este bloque. No reparte jornales generales del campo.</span><button type="button" onClick={() => navigate(`/rentabilidad?bloque=${bloque.id}`)}>Ver rentabilidad <i className="ti ti-arrow-up-right" /></button></div>
+                  <div className="block-cost-card__foot"><span>Incluye insumos consumidos y gastos asignados a este bloque. No reparte jornales generales del campo.</span><span className="block-cost-card__foot-actions">{abonosPlantacion.some(a => Number(String(a.cantidad || '').replace(',', '.')) > 0) && !(costosCiclo.consumos || []).some(c => c.origen_tipo === 'consumo_abono_base') && <button type="button" onClick={regularizarAbonosDelCiclo} disabled={saving}><i className="ti ti-receipt" /> Contabilizar abonos</button>}<button type="button" onClick={() => navigate(`/rentabilidad?bloque=${bloque.id}`)}>Ver rentabilidad <i className="ti ti-arrow-up-right" /></button></span></div>
                 </section>
 
                 <div className="ui-e4712c">
@@ -1716,14 +1779,9 @@ export default function FichaBloque() {
         </ModalSection>
 
         <ModalSection title="Abonos de base" icon="ti-garden-cart" collapsible defaultOpen={form.abonos_ids.length > 0 || abonos.length > 0} badge={form.abonos_ids.length ? `${form.abonos_ids.length} elegidos` : 'opcional'}>
-          <ModalGroup label="Agregar un abono">
-            <div className="apple-inline-add">
-              <input className="apple-control" type="text" aria-label="Nuevo abono" value={nuevoAbonoNombre} onChange={e => setNuevoAbonoNombre(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); agregarAbonoRapido() } }} placeholder="Escribí un abono y agregalo" />
-              <button type="button" className="apple-btn apple-btn--soft" onClick={() => agregarAbonoRapido()} disabled={!nuevoAbonoNombre.trim()}>Agregar</button>
-            </div>
-            <small className="apple-field__hint">Agregá uno, completá su cantidad y repetí para sumar todos los que uses. No hace falta cargarlos antes en inventario.</small>
-            {abonoRapidoError && <small className="apple-field__hint is-error" role="alert">{abonoRapidoError}</small>}
-          </ModalGroup>
+          <p className="apple-note">La lista muestra una sola vez los abonos de base activos en Inventario. La cantidad usada se descuenta del stock y se suma automáticamente al costo del bloque.</p>
+          {abonoRapidoError && <small className="apple-field__hint is-error" role="alert">{abonoRapidoError}</small>}
+          {abonos.length === 0 && <p className="apple-empty">No hay abonos de base activos. Cargalos primero en Inventario con su cantidad y precio.</p>}
           {abonos.length > 0 && (
             <div className="apple-rows">
               {abonos.map(a => {
@@ -2075,7 +2133,7 @@ function CostDetailList({ tipo, costos }) {
   const items = tipo === 'manuales'
     ? (costos.costosManuales || []).map(item => ({ ...item, nombre:item.descripcion || item.tipo || 'Gasto directo', total:item.monto, detalle:item.tipo || '' }))
     : (costos.consumos || [])
-      .filter(item => item.origen_tipo === `consumo_${tipo === 'fumigaciones' ? 'fumigacion' : 'fertilizacion'}`)
+      .filter(item => tipo === 'fumigaciones' ? item.origen_tipo === 'consumo_fumigacion' : ['consumo_fertilizacion', 'consumo_abono_base'].includes(item.origen_tipo))
       .map(item => ({ ...item, nombre:item.productos?.nombre || 'Insumo', total:item.costo_total, detalle:`${fmtKg(item.cantidad_stock)} ${item.productos?.unidad || ''} × Gs. ${fmtGs(item.costo_unitario)}` }))
   if (items.length === 0) return <p className="apple-empty">No hay costos registrados en esta categoría.</p>
   return <>
