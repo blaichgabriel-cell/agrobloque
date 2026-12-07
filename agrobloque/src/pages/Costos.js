@@ -22,14 +22,15 @@ const TIPOS_COSTO = [
 // Rubros del tablero: agrupan los costos manuales, los insumos consumidos y los jornales.
 const RUBROS = [
   { key:'insumos',       label:'Insumos y plantines', icon:'ti-seeding' },
+  { key:'abonos_base',   label:'Abono de base',        icon:'ti-garden-cart' },
   { key:'fertilizantes', label:'Fertilizantes',       icon:'ti-droplet' },
   { key:'agroquimicos',  label:'Agroquímicos',        icon:'ti-spray' },
   { key:'mano_obra',     label:'Mano de obra',        icon:'ti-users' },
   { key:'operativos',    label:'Operativos y otros',  icon:'ti-settings' },
 ]
-const rubro = (key) => RUBROS.find(r => r.key === key) || RUBROS[4]
+const rubro = (key) => RUBROS.find(r => r.key === key) || RUBROS.find(r => r.key === 'operativos')
 const rubroDeTipo = (tipo) => (tipo === 'insumos' ? 'insumos' : tipo === 'mano_obra' ? 'mano_obra' : 'operativos')
-const rubroDeConsumo = (origen) => (/fertiliz|abono_base/.test(origen || '') ? 'fertilizantes' : 'agroquimicos')
+const rubroDeConsumo = (origen) => (/abono_base/.test(origen || '') ? 'abonos_base' : /fertiliz/.test(origen || '') ? 'fertilizantes' : /fumig/.test(origen || '') ? 'agroquimicos' : 'insumos')
 const detalleDeConsumo = (origen) => (/abono_base/.test(origen || '') ? 'Abono de base del cultivo' : /fertiliz/.test(origen || '') ? 'Consumo en fertilización' : /fumig/.test(origen || '') ? 'Consumo en fumigación' : 'Consumo de inventario')
 
 const PERIODOS = [['mes', 'Este mes'], ['trimestre', 'Últimos 3 meses'], ['total', 'Todo']]

@@ -88,7 +88,7 @@ export default function FichaBloque() {
   const [plantacionActiva, setPlantacionActiva] = useState(null)
   const [historial, setHistorial] = useState([])
   const [cosechasCiclo, setCosechasCiclo] = useState([])
-  const [costosCiclo, setCostosCiclo] = useState({ loading:true, total:0, insumos:0, fumigaciones:0, fertilizaciones:0, manuales:0, consumos:[], costosManuales:[], error:'' })
+  const [costosCiclo, setCostosCiclo] = useState({ loading:true, total:0, insumos:0, fumigaciones:0, abonosBase:0, fertilizaciones:0, otrosInsumos:0, manuales:0, consumos:[], costosManuales:[], error:'' })
   const [detalleCostos, setDetalleCostos] = useState(null)
   const [exportandoPdf, setExportandoPdf] = useState(false)
   const [showInformeOpciones, setShowInformeOpciones] = useState(false)
@@ -353,7 +353,9 @@ export default function FichaBloque() {
         const consumos = (consumosResultado.data || []).filter(item => !item.anulado)
         const manuales = (costosResultado.data || []).filter(item => !item.anulada && (!item.plantacion_id || item.plantacion_id === activa.id))
         const fumigaciones = consumos.filter(item => item.origen_tipo === 'consumo_fumigacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
-        const fertilizaciones = consumos.filter(item => ['consumo_fertilizacion', 'consumo_abono_base'].includes(item.origen_tipo)).reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
+        const abonosBase = consumos.filter(item => item.origen_tipo === 'consumo_abono_base').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
+        const fertilizaciones = consumos.filter(item => item.origen_tipo === 'consumo_fertilizacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
+        const otrosInsumos = consumos.filter(item => item.origen_tipo === 'consumo_plantacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const insumos = consumos.reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const manualesTotal = manuales.reduce((suma, item) => suma + Number(item.monto || 0), 0)
         setCostosCiclo({
@@ -361,14 +363,16 @@ export default function FichaBloque() {
           total:insumos + manualesTotal,
           insumos,
           fumigaciones,
+          abonosBase,
           fertilizaciones,
+          otrosInsumos,
           manuales:manualesTotal,
           consumos,
           costosManuales:manuales,
           error:consumosResultado.error || costosResultado.error ? 'No se pudieron consultar todos los costos del ciclo.' : '',
         })
       } else {
-        setCostosCiclo({ loading:false, total:0, insumos:0, fumigaciones:0, fertilizaciones:0, manuales:0, consumos:[], costosManuales:[], error:'' })
+        setCostosCiclo({ loading:false, total:0, insumos:0, fumigaciones:0, abonosBase:0, fertilizaciones:0, otrosInsumos:0, manuales:0, consumos:[], costosManuales:[], error:'' })
       }
     }
 
@@ -759,7 +763,7 @@ export default function FichaBloque() {
     if (!plantacionActiva) return
     setConfirmar({
       titulo: 'Resumen antes de finalizar',
-      mensaje: `Bloque ${bloque?.codigo || ''}: ${fmtKg(totalKgCiclo)} kg cosechados y Gs. ${fmtGs(costosCiclo.total)} de costo acumulado (fumigaciones Gs. ${fmtGs(costosCiclo.fumigaciones)}, fertilizaciones Gs. ${fmtGs(costosCiclo.fertilizaciones)} y gastos directos Gs. ${fmtGs(costosCiclo.manuales)}). La plantación pasará al historial y no se borrará ningún dato.`,
+      mensaje: `Bloque ${bloque?.codigo || ''}: ${fmtKg(totalKgCiclo)} kg cosechados y Gs. ${fmtGs(costosCiclo.total)} de costo acumulado (abono de base Gs. ${fmtGs(costosCiclo.abonosBase)}, fumigaciones Gs. ${fmtGs(costosCiclo.fumigaciones)}, fertilizaciones Gs. ${fmtGs(costosCiclo.fertilizaciones)} y otros gastos Gs. ${fmtGs(costosCiclo.otrosInsumos + costosCiclo.manuales)}). La plantación pasará al historial y no se borrará ningún dato.`,
       fn: async () => {
         const { error } = await supabase.from('plantaciones').update({ activa: false }).eq('id', plantacionActiva.id)
         if (error) { setMensajeExito(`No se pudo finalizar la plantación: ${error.message || 'revisá la conexión.'}`); setConfirmar(null); return }
@@ -1211,7 +1215,7 @@ export default function FichaBloque() {
       }).join(', ')
       const productosFertilizacion = fertilizacion => (fertilizacion.soluciones || []).flatMap(solucion => (solucion.productos || []).map(producto => `${producto.nombre || 'Producto'} ${producto.cantidad || ''} ${producto.unidad || ''}`.trim())).join(', ')
       const costosDetalle = [
-        ...(costosCiclo.consumos || []).map(item => ({ fecha:item.fecha, concepto:item.productos?.nombre || (item.origen_tipo === 'consumo_fumigacion' ? 'Fumigación' : 'Fertilización'), detalle:`${fmtKg(item.cantidad_stock)} ${item.productos?.unidad || ''} × Gs. ${fmtGs(item.costo_unitario)}`, monto:item.costo_total })),
+        ...(costosCiclo.consumos || []).map(item => ({ fecha:item.fecha, concepto:item.productos?.nombre || (item.origen_tipo === 'consumo_fumigacion' ? 'Fumigación' : item.origen_tipo === 'consumo_abono_base' ? 'Abono de base' : item.origen_tipo === 'consumo_plantacion' ? 'Insumo de plantación' : 'Fertilización'), detalle:`${fmtKg(item.cantidad_stock)} ${item.productos?.unidad || ''} × Gs. ${fmtGs(item.costo_unitario)}`, monto:item.costo_total })),
         ...(costosCiclo.costosManuales || []).map(item => ({ fecha:item.fecha, concepto:item.descripcion || item.tipo || 'Gasto directo', detalle:item.tipo || '', monto:item.monto })),
       ].sort((a,b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
 
@@ -1427,7 +1431,7 @@ export default function FichaBloque() {
         tone="finanzas"
         icon="ti-coin"
         eyebrow="Historial del ciclo"
-        title={detalleCostos === 'fumigaciones' ? 'Fumigaciones' : detalleCostos === 'fertilizaciones' ? 'Fertilizaciones' : 'Gastos directos'}
+        title={detalleCostos === 'fumigaciones' ? 'Fumigaciones' : detalleCostos === 'abonosBase' ? 'Abono de base' : detalleCostos === 'fertilizaciones' ? 'Fertilizaciones' : detalleCostos === 'otrosInsumos' ? 'Otros insumos' : 'Gastos directos'}
         label="Detalle de costos"
         onClose={() => setDetalleCostos(null)}
         submitLabel={null}
@@ -1594,7 +1598,9 @@ export default function FichaBloque() {
                   {costosCiclo.error && <div className="ag-feedback ag-feedback-error" role="alert">{costosCiclo.error}</div>}
                   {!costosCiclo.loading && <div className="block-cost-card__breakdown">
                     <button type="button" onClick={() => setDetalleCostos('fumigaciones')}><i className="ti ti-spray" /><small>Fumigaciones</small><strong>Gs. {fmtGs(costosCiclo.fumigaciones)}</strong><em>Ver detalle <i className="ti ti-chevron-right" /></em></button>
+                    <button type="button" onClick={() => setDetalleCostos('abonosBase')}><i className="ti ti-garden-cart" /><small>Abono de base</small><strong>Gs. {fmtGs(costosCiclo.abonosBase)}</strong><em>Ver detalle <i className="ti ti-chevron-right" /></em></button>
                     <button type="button" onClick={() => setDetalleCostos('fertilizaciones')}><i className="ti ti-leaf" /><small>Fertilizaciones</small><strong>Gs. {fmtGs(costosCiclo.fertilizaciones)}</strong><em>Ver detalle <i className="ti ti-chevron-right" /></em></button>
+                    <button type="button" onClick={() => setDetalleCostos('otrosInsumos')}><i className="ti ti-package" /><small>Otros insumos</small><strong>Gs. {fmtGs(costosCiclo.otrosInsumos)}</strong><em>Ver detalle <i className="ti ti-chevron-right" /></em></button>
                     <button type="button" onClick={() => setDetalleCostos('manuales')}><i className="ti ti-receipt" /><small>Gastos directos</small><strong>Gs. {fmtGs(costosCiclo.manuales)}</strong><em>Ver detalle <i className="ti ti-chevron-right" /></em></button>
                   </div>}
                   <div className="block-cost-card__foot"><span>Incluye automáticamente los insumos descontados del inventario y los gastos asignados a este bloque. No reparte jornales generales del campo.</span><button type="button" onClick={() => navigate(`/rentabilidad?bloque=${bloque.id}`)}>Ver rentabilidad <i className="ti ti-arrow-up-right" /></button></div>
@@ -2262,12 +2268,31 @@ function FertGrupoFecha({ grupo, onDetalle, etiqueta = '' }) {
 }
 
 function CostDetailList({ tipo, costos }) {
+  const origenPorTipo = { fumigaciones:'consumo_fumigacion', abonosBase:'consumo_abono_base', fertilizaciones:'consumo_fertilizacion', otrosInsumos:'consumo_plantacion' }
   const items = tipo === 'manuales'
     ? (costos.costosManuales || []).map(item => ({ ...item, nombre:item.descripcion || item.tipo || 'Gasto directo', total:item.monto, detalle:item.tipo || '' }))
     : (costos.consumos || [])
-      .filter(item => tipo === 'fumigaciones' ? item.origen_tipo === 'consumo_fumigacion' : ['consumo_fertilizacion', 'consumo_abono_base'].includes(item.origen_tipo))
+      .filter(item => item.origen_tipo === origenPorTipo[tipo])
       .map(item => ({ ...item, nombre:item.productos?.nombre || 'Insumo', total:item.costo_total, detalle:`${fmtKg(item.cantidad_stock)} ${item.productos?.unidad || ''} × Gs. ${fmtGs(item.costo_unitario)}` }))
   if (items.length === 0) return <p className="apple-empty">No hay costos registrados en esta categoría.</p>
+  if (tipo !== 'manuales') {
+    const grupos = Object.values(items.reduce((mapa, item) => {
+      const clave = `${item.origen_tipo}-${item.origen_id || item.id}-${item.fecha || ''}`
+      if (!mapa[clave]) mapa[clave] = { clave, fecha:item.fecha, items:[], total:0 }
+      mapa[clave].items.push(item)
+      mapa[clave].total += Number(item.total || 0)
+      return mapa
+    }, {})).sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
+    return <>
+      <div className="cost-consumption-groups">{grupos.map((grupo, indice) => (
+        <article className="cost-consumption-group" key={grupo.clave}>
+          <header><div><small>{tipo === 'abonosBase' ? 'PREPARACIÓN DEL SUELO' : tipo === 'otrosInsumos' ? 'CONSUMO DEL BLOQUE' : `APLICACIÓN ${grupos.length - indice}`}</small><strong>{fechaCorta(grupo.fecha)}</strong></div><b>Gs. {fmtGs(grupo.total)}</b></header>
+          <div>{grupo.items.map(item => <p key={item.id}><span><strong>{item.nombre}</strong><small>{item.detalle}</small></span><b>Gs. {fmtGs(item.total)}</b></p>)}</div>
+        </article>
+      ))}</div>
+      <p className="apple-note">Total: <b>Gs. {fmtGs(items.reduce((suma, item) => suma + Number(item.total || 0), 0))}</b></p>
+    </>
+  }
   return <>
     <div className="apple-list">{items.map(item => (
       <div className="apple-list__row" key={item.id}>
