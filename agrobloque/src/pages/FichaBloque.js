@@ -20,7 +20,25 @@ const diasDesde = (fecha) => {
 }
 const fmtGs = (n) => Math.round(Number(n)||0).toLocaleString('es-PY')
 const fmtKg = (n) => { const num=Number(n)||0; return num%1===0 ? num.toLocaleString('es-PY') : num.toLocaleString('es-PY',{minimumFractionDigits:1,maximumFractionDigits:2}) }
-const normalizarNombre = (valor) => String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
+const normalizarNombre = (valor) => String(valor || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase()
+  .replace(/[^a-z0-9]+/g, ' ')
+  .trim()
+  .replace(/\s+/g, ' ')
+const buscarProductoPorNombre = (nombre, productos = []) => {
+  const clave = normalizarNombre(nombre)
+  if (!clave) return null
+  const exacto = productos.find(producto => normalizarNombre(producto.nombre) === clave)
+  if (exacto) return exacto
+  const palabras = clave.split(' ').filter(palabra => palabra.length > 1)
+  const candidatos = productos.filter(producto => {
+    const otra = normalizarNombre(producto.nombre)
+    return otra.includes(clave) || clave.includes(otra) || (palabras.length > 1 && palabras.every(palabra => otra.includes(palabra)))
+  })
+  return candidatos.length === 1 ? candidatos[0] : null
+}
 const normalizarUnidad = (unidad) => ({ gramos:'g', gr:'g', ton:'ton', toneladas:'ton' }[String(unidad || '').trim().toLowerCase()] || String(unidad || '').trim())
 const cantidadEnUnidadStock = (cantidad, unidadUso, unidadStock) => {
   const valor = Number(String(cantidad || '').replace(',', '.')) || 0
@@ -390,7 +408,7 @@ export default function FichaBloque() {
       supabase.from('abonos').select('*').order('nombre'),
       supabase.from('productos').select('id, nombre, unidad, stock_actual, activo, categorias_producto(nombre)').eq('activo', true).order('nombre'),
     ])
-    const productoPorNombre = new Map((productosData || []).map(producto => [normalizarNombre(producto.nombre), producto]))
+    const productosActivos = productosData || []
     const conservar = new Set(idsConservados)
     const vistos = new Set()
     const lista = [...(abonosData || [])]
@@ -398,11 +416,11 @@ export default function FichaBloque() {
       .filter(abono => {
         const clave = normalizarNombre(abono.nombre)
         if (!clave || vistos.has(clave)) return false
-        if (!productoPorNombre.has(clave) && !conservar.has(abono.id)) return false
+        if (!buscarProductoPorNombre(abono.nombre, productosActivos) && !conservar.has(abono.id)) return false
         vistos.add(clave)
         return true
       })
-      .map(abono => ({ ...abono, producto:productoPorNombre.get(normalizarNombre(abono.nombre)) || null }))
+      .map(abono => ({ ...abono, producto:buscarProductoPorNombre(abono.nombre, productosActivos) }))
     setAbonos(lista)
     return { lista, error:abonosError || productosError }
   }
@@ -522,11 +540,11 @@ export default function FichaBloque() {
     if (abonosError || productosError || consumosError) throw (abonosError || productosError || consumosError)
 
     const abonoPorId = new Map((catalogoAbonos || []).map(item => [item.id, item]))
-    const productoPorNombre = new Map((productosData || []).map(item => [normalizarNombre(item.nombre), item]))
+    const productosActivos = productosData || []
     const registrados = new Set((yaRegistrados || []).map(item => item.producto_id))
     const pendientes = conCantidad.map(item => {
       const abono = abonoPorId.get(item.abono_id)
-      const producto = productoPorNombre.get(normalizarNombre(abono?.nombre))
+      const producto = buscarProductoPorNombre(abono?.nombre, productosActivos)
       if (!producto) throw new Error(`${abono?.nombre || 'El abono'} no está activo en Inventario con el mismo nombre.`)
       const cantidad = cantidadEnUnidadStock(item.cantidad, item.unidad || 'kg', producto.unidad || 'kg')
       if (cantidad === null) throw new Error(`La unidad de ${abono.nombre} no coincide con la unidad de su inventario.`)
