@@ -1154,7 +1154,7 @@ html,body { -webkit-tap-highlight-color:transparent; }
 .block-detail-modern .ag-block-summary>span>i { grid-row:1/3; width:34px; height:34px; display:grid; place-items:center; align-self:center; border-radius:10px; color:var(--block-accent); background:#e9f5ee; font-size:17px; }
 .block-detail-modern .ag-block-summary small,.block-detail-modern .ag-block-summary strong { grid-column:2; }
 .block-detail-modern .ag-block-summary strong { min-width:0; font-size:clamp(16px,1.35vw,21px); letter-spacing:-.035em; white-space:nowrap; }
-.block-detail-modern .ag-block-summary>span:last-child strong { grid-column:1/-1; margin-top:4px; font-size:clamp(16px,1.25vw,20px); }
+.block-detail-modern .ag-block-summary>span:last-child strong { grid-column:1/-1; width:100%; max-width:100%; margin-top:4px; overflow:hidden; font-size:clamp(13px,1.05vw,18px); letter-spacing:-.06em; white-space:nowrap; }
 .block-detail-quick { margin-top:14px; padding:16px 18px; border-color:rgba(15,41,30,.09); box-shadow:none; }
 .block-detail-quick>.ui-d4e113 { gap:14px; }
 .block-detail-quick__buttons { display:flex; align-items:center; gap:8px; }
