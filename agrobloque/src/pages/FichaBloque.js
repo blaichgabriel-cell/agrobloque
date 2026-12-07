@@ -355,7 +355,7 @@ export default function FichaBloque() {
         const fumigaciones = consumos.filter(item => item.origen_tipo === 'consumo_fumigacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const abonosBase = consumos.filter(item => item.origen_tipo === 'consumo_abono_base').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const fertilizaciones = consumos.filter(item => item.origen_tipo === 'consumo_fertilizacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
-        const otrosInsumos = consumos.filter(item => item.origen_tipo === 'consumo_plantacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
+        const otrosInsumos = consumos.filter(item => ['consumo_plantacion', 'consumo_plantines'].includes(item.origen_tipo)).reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const insumos = consumos.reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const manualesTotal = manuales.reduce((suma, item) => suma + Number(item.monto || 0), 0)
         setCostosCiclo({
@@ -1215,7 +1215,7 @@ export default function FichaBloque() {
       }).join(', ')
       const productosFertilizacion = fertilizacion => (fertilizacion.soluciones || []).flatMap(solucion => (solucion.productos || []).map(producto => `${producto.nombre || 'Producto'} ${producto.cantidad || ''} ${producto.unidad || ''}`.trim())).join(', ')
       const costosDetalle = [
-        ...(costosCiclo.consumos || []).map(item => ({ fecha:item.fecha, concepto:item.productos?.nombre || (item.origen_tipo === 'consumo_fumigacion' ? 'Fumigación' : item.origen_tipo === 'consumo_abono_base' ? 'Abono de base' : item.origen_tipo === 'consumo_plantacion' ? 'Insumo de plantación' : 'Fertilización'), detalle:`${fmtKg(item.cantidad_stock)} ${item.productos?.unidad || ''} × Gs. ${fmtGs(item.costo_unitario)}`, monto:item.costo_total })),
+        ...(costosCiclo.consumos || []).map(item => ({ fecha:item.fecha, concepto:item.productos?.nombre || (item.origen_tipo === 'consumo_fumigacion' ? 'Fumigación' : item.origen_tipo === 'consumo_abono_base' ? 'Abono de base' : item.origen_tipo === 'consumo_plantines' ? 'Semilla de plantines' : item.origen_tipo === 'consumo_plantacion' ? 'Insumo de plantación' : 'Fertilización'), detalle:`${fmtKg(item.cantidad_stock)} ${item.productos?.unidad || ''} × Gs. ${fmtGs(item.costo_unitario)}`, monto:item.costo_total })),
         ...(costosCiclo.costosManuales || []).map(item => ({ fecha:item.fecha, concepto:item.descripcion || item.tipo || 'Gasto directo', detalle:item.tipo || '', monto:item.monto })),
       ].sort((a,b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
 
@@ -1908,8 +1908,8 @@ export default function FichaBloque() {
           )}
         </ModalSection>
 
-        {!showEditarPlantacion && <ModalSection title="Otros insumos utilizados" icon="ti-package" collapsible defaultOpen={(form.insumos || []).length > 0} badge={(form.insumos || []).length ? `${form.insumos.length} cargados` : 'opcional'}>
-          <p className="apple-note">Podés cargar semillas, plantines, sustratos o cualquier producto activo. Al guardar la plantación se descuentan del inventario y su valor entra directamente al costo del bloque.</p>
+        {!showEditarPlantacion && <ModalSection title="Semillas, plantines y otros insumos" icon="ti-package" collapsible defaultOpen={(form.insumos || []).length > 0} badge={(form.insumos || []).length ? `${form.insumos.length} cargados` : 'desde inventario'}>
+          <p className="apple-note">Elegí la semilla o el plantín usado directamente desde Inventario. También podés agregar sustratos u otros productos. Al guardar se descuenta el stock y el costo entra automáticamente al bloque.</p>
           {(form.insumos || []).map((item, indice) => {
             const producto = productosInventario.find(p => p.id === item.producto_id)
             return <div className="apple-row" key={`insumo-${indice}`}>
@@ -1922,7 +1922,7 @@ export default function FichaBloque() {
               <button type="button" className="apple-row__remove" onClick={() => setForm(f => ({ ...f, insumos:f.insumos.filter((_,i) => i!==indice) }))} aria-label="Quitar insumo"><i className="ti ti-x" /></button>
             </div>
           })}
-          <button type="button" className="apple-add" onClick={() => setForm(f => ({ ...f, insumos:[...(f.insumos || []), { producto_id:'', cantidad:'', unidad:'kg' }] }))}><i className="ti ti-plus" /> Agregar insumo</button>
+          <button type="button" className="apple-add" onClick={() => setForm(f => ({ ...f, insumos:[...(f.insumos || []), { producto_id:'', cantidad:'', unidad:'kg' }] }))}><i className="ti ti-plus" /> Agregar desde inventario</button>
         </ModalSection>}
       </>}</UnifiedFormModal>
 
@@ -2268,11 +2268,11 @@ function FertGrupoFecha({ grupo, onDetalle, etiqueta = '' }) {
 }
 
 function CostDetailList({ tipo, costos }) {
-  const origenPorTipo = { fumigaciones:'consumo_fumigacion', abonosBase:'consumo_abono_base', fertilizaciones:'consumo_fertilizacion', otrosInsumos:'consumo_plantacion' }
+  const origenPorTipo = { fumigaciones:['consumo_fumigacion'], abonosBase:['consumo_abono_base'], fertilizaciones:['consumo_fertilizacion'], otrosInsumos:['consumo_plantacion', 'consumo_plantines'] }
   const items = tipo === 'manuales'
     ? (costos.costosManuales || []).map(item => ({ ...item, nombre:item.descripcion || item.tipo || 'Gasto directo', total:item.monto, detalle:item.tipo || '' }))
     : (costos.consumos || [])
-      .filter(item => item.origen_tipo === origenPorTipo[tipo])
+      .filter(item => (origenPorTipo[tipo] || []).includes(item.origen_tipo))
       .map(item => ({ ...item, nombre:item.productos?.nombre || 'Insumo', total:item.costo_total, detalle:`${fmtKg(item.cantidad_stock)} ${item.productos?.unidad || ''} × Gs. ${fmtGs(item.costo_unitario)}` }))
   if (items.length === 0) return <p className="apple-empty">No hay costos registrados en esta categoría.</p>
   if (tipo !== 'manuales') {

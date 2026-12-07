@@ -10,7 +10,7 @@ export const workOptions = [
   { key: 'fumigaciones', path: '/fumigaciones', icon: 'ti-spray', label: 'Fumigaciones', detail: 'Ver historial y registrar', tone: 'alerta' },
   { key: 'plan_nutricional', path: '/fertilizaciones?nuevo=1', icon: 'ti-droplet', label: 'Nueva fertilización', detail: 'Aplicación puntual', tone: 'agua' },
   { key: 'agenda', path: '/agenda?nuevo=1', icon: 'ti-calendar-plus', label: 'Tarea en agenda', detail: 'Para hoy o más adelante', tone: 'neutral' },
-  { key: 'vivero', path: '/vivero?nuevo=1', icon: 'ti-seeding', label: 'Lote en vivero', detail: 'Siembra y bandejas', tone: 'agua' },
+  { key: 'vivero', path: '/vivero?nuevo=1', icon: 'ti-seeding', label: 'Lote de plantines', detail: 'Siembra y bandejas', tone: 'agua' },
   { key: 'asistencia', path: '/asistencia', icon: 'ti-users', label: 'Asistencia', detail: 'Planilla del día', tone: 'finanzas' },
 ]
 export const availableWork = (role, isGuest) => isGuest ? [] : workOptions.filter(item => canPerformAction(role, item.key, 'create'))

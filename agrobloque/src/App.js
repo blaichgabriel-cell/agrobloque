@@ -97,7 +97,7 @@ const allTabs = [
   { path:'/mapa', icon:'ti-map', label:'Mapa' },
   { path:'/agenda', icon:'ti-calendar', label:'Agenda' },
   { path:'/calendario', icon:'ti-calendar-month', label:'Calendario' },
-  { path:'/vivero', icon:'vivero-icon', label:'Vivero' },
+  { path:'/vivero', icon:'vivero-icon', label:'Plantines' },
   { path:'/asistencia', icon:'ti-users', label:'Asistencia' },
   { path:'/cosecha', icon:'ti-cut', label:'Cosecha' },
   { path:'/ventas', icon:'ti-cash-register', label:'Ventas' },

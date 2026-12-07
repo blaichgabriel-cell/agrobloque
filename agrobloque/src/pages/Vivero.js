@@ -9,6 +9,7 @@ import { useAccionNueva } from '../lib/useAccionNueva'
 import UnifiedFormModal, { ModalSection, ModalGrid, ModalField, ModalGroup, DateQuickField, ChoiceChips, BlockChips, resumenPie, fechaIso } from '../components/UnifiedFormModal'
 import { toast } from 'sonner'
 import { useConfirmar } from '../components/ModalConfirm'
+import { categoriaProducto } from '../lib/productCategories'
 
 const estados = ['sembrado', 'germinando', 'listo', 'trasplantado', 'descartado']
 const hoy = () => fechaIso(0)
@@ -22,6 +23,8 @@ const formInicial = {
   cultivo: '',
   variedad: '',
   semilla: '',
+  producto_id: '',
+  cantidad_inventario: '',
   cantidad_semillas: '',
   bandejas: '',
   sustrato: '',
@@ -71,6 +74,7 @@ export default function Vivero() {
   const [bloques, setBloques] = useState([])
   const [lotes, setLotes] = useState([])
   const [tratamientos, setTratamientos] = useState([])
+  const [productosInventario, setProductosInventario] = useState([])
   const [modal, setModal] = useState(false)
   const [detalle, setDetalle] = useState(null)
   const [modalTratamiento, setModalTratamiento] = useState(false)
@@ -85,6 +89,7 @@ export default function Vivero() {
     fetchCampos()
     fetchBloques()
     fetchLotes()
+    fetchProductosInventario()
   }, [])
 
   useEffect(() => {
@@ -138,6 +143,20 @@ export default function Vivero() {
     setTratamientos((data || []).filter(t => !t.anulado))
   }
 
+  const fetchProductosInventario = async () => {
+    const { data } = await supabase
+      .from('productos')
+      .select('id, nombre, unidad, stock_actual, activo, categorias_producto(nombre)')
+      .eq('activo', true)
+      .order('nombre')
+    setProductosInventario(data || [])
+  }
+
+  const semillasInventario = useMemo(() => {
+    const especificos = productosInventario.filter(producto => ['semilla', 'semillas', 'plantin', 'plantines'].includes(categoriaProducto(producto)))
+    return especificos.length ? especificos : productosInventario
+  }, [productosInventario])
+
   const abrirNuevo = () => {
     setForm({ ...formInicial, campo_id: campos[0]?.id || '' })
     setModal(true)
@@ -152,6 +171,8 @@ export default function Vivero() {
       cultivo: lote.cultivo || '',
       variedad: lote.variedad || '',
       semilla: lote.semilla || '',
+      producto_id: '',
+      cantidad_inventario: '',
       cantidad_semillas: formatLocaleInteger(lote.cantidad_semillas),
       bandejas: formatLocaleInteger(lote.bandejas),
       sustrato: lote.sustrato || '',
@@ -195,13 +216,40 @@ export default function Vivero() {
 
     const res = form.id
       ? await supabase.from('vivero_lotes').update(payload).eq('id', form.id)
-      : await supabase.from('vivero_lotes').insert(payload)
+      : await supabase.from('vivero_lotes').insert(payload).select('id').single()
 
     if (res.error) setError('No se pudo guardar el lote. Revisa el SQL de Supabase.')
     else {
+      const loteId = form.id || res.data?.id
+      const producto = productosInventario.find(item => item.id === form.producto_id)
+      const cantidadInventario = Number(String(form.cantidad_inventario || '').replace(',', '.'))
+      if (!form.id && producto && cantidadInventario > 0) {
+        if (cantidadInventario > Number(producto.stock_actual || 0)) {
+          await supabase.from('vivero_lotes').delete().eq('id', loteId)
+          setError(`Stock insuficiente de ${producto.nombre}: hay ${producto.stock_actual || 0} ${producto.unidad || ''}.`)
+          setSaving(false)
+          return
+        }
+        const { error: consumoError } = await supabase.rpc('consumir_stock_valorizado', {
+          p_producto_id: producto.id,
+          p_cantidad: cantidadInventario,
+          p_tipo: 'consumo_plantines',
+          p_origen_id: loteId,
+          p_plantacion_id: null,
+          p_bloque_id: null,
+          p_fecha: payload.fecha_siembra,
+          p_detalle: `Semilla para plantines · ${producto.nombre} · ${payload.cultivo}`,
+        })
+        if (consumoError) {
+          await supabase.from('vivero_lotes').delete().eq('id', loteId)
+          setError(`No se pudo descontar la semilla del inventario: ${consumoError.message || 'revisá el stock.'}`)
+          setSaving(false)
+          return
+        }
+      }
       await registrarAuditoria({
-        accion: form.id ? 'Edito lote de vivero' : 'Registro lote de vivero',
-        modulo: 'Vivero',
+        accion: form.id ? 'Edito lote de plantines' : 'Registro lote de plantines',
+        modulo: 'Plantines',
         tabla: 'vivero_lotes',
         registroId: form.id || '',
         detalle: `${payload.cultivo} ${payload.variedad || ''}`,
@@ -350,9 +398,21 @@ export default function Vivero() {
 
       if (loteError) throw loteError
 
+      await supabase
+        .from('consumos_valorizados')
+        .update({ plantacion_id:plantacion.id, bloque_id:trasForm.bloque_id })
+        .eq('origen_tipo', 'consumo_plantines')
+        .eq('origen_id', detalle.id)
+        .eq('anulado', false)
+      await supabase
+        .from('inventario_movimientos')
+        .update({ plantacion_id:plantacion.id })
+        .eq('origen_tipo', 'consumo_plantines')
+        .eq('origen_id', detalle.id)
+
       await registrarAuditoria({
-        accion: 'Trasplanto lote de vivero',
-        modulo: 'Vivero',
+        accion: 'Trasplanto lote de plantines',
+        modulo: 'Plantines',
         tabla: 'plantaciones',
         registroId: plantacion.id,
         detalle: `${detalle.cultivo} -> bloque ${bloque?.codigo || ''}`,
@@ -374,7 +434,7 @@ export default function Vivero() {
       <header className="bl-page-head">
         <div className="bl-page-title">
           <span className="bl-page-icon" aria-hidden="true"><ViveroIcon size={24} color="#fff" /></span>
-          <div><small>Plantinero</small><h1 className="ag-page-title">Vivero</h1></div>
+          <div><small>Siembra y crianza</small><h1 className="ag-page-title">Plantines</h1></div>
         </div>
         {can.create && <button className="ag-primary" aria-label="Agregar lote" onClick={abrirNuevo}><i className="ti ti-plus" aria-hidden="true" />Nuevo lote</button>}
       </header>
@@ -390,7 +450,7 @@ export default function Vivero() {
 
       <div className="ag-page-body">
         {lotes.length === 0 ? (
-          <div className="empty-state"><span className="empty-state__icon"><i className="ti ti-seeding" aria-hidden="true" /></span><div><strong>Sin lotes de vivero</strong><p>Registrá el primer lote con «Nuevo lote».</p></div></div>
+          <div className="empty-state"><span className="empty-state__icon"><i className="ti ti-seeding" aria-hidden="true" /></span><div><strong>Sin lotes de plantines</strong><p>Registrá el primer lote con «Nuevo lote».</p></div></div>
         ) : (
           <div className="bl-card-grid">
             {lotes.map(lote => {
@@ -414,7 +474,7 @@ export default function Vivero() {
           </div>
         )}
 
-        <NotasPanel modulo="vivero" titulo="Bloc de notas del vivero" />
+        <NotasPanel modulo="vivero" titulo="Bloc de notas de plantines" />
       </div>
 
       <UnifiedFormModal
@@ -493,10 +553,10 @@ export default function Vivero() {
         open={modal}
         tone="agua"
         icon="ti-seeding"
-        eyebrow={form.id ? 'Editar lote' : 'Nuevo lote de vivero'}
+        eyebrow={form.id ? 'Editar lote' : 'Nuevo lote de plantines'}
         title={form.id ? 'Editar lote' : 'Registrar lote'}
         subtitle="Guardá el origen y el costo del lote desde el primer día."
-        label="Lote de vivero"
+        label="Lote de plantines"
         busy={saving}
         onClose={() => setModal(false)}
         onSubmit={guardarLote}
@@ -522,6 +582,14 @@ export default function Vivero() {
             <Field label="Bandejas" type="number" value={form.bandejas} onChange={v => setForm(f => ({ ...f, bandejas:v }))} />
           </ModalGrid>
         </ModalSection>
+
+        {!form.id && <ModalSection title="Semilla desde inventario" icon="ti-package" collapsible defaultOpen badge="opcional">
+          <p className="apple-note">Si elegís un producto, al guardar se descuenta del inventario. Su costo queda ligado al lote y pasa automáticamente al bloque cuando trasplantás los plantines.</p>
+          <ModalGrid>
+            <Select label="Producto de inventario" value={form.producto_id} onChange={producto_id => setForm(f => ({ ...f, producto_id, cantidad_inventario:'' }))} options={[[ '', 'No descontar inventario' ], ...semillasInventario.map(p => [p.id, `${p.nombre} · disponible ${p.stock_actual || 0} ${p.unidad || ''}`])]} />
+            <Field label={`Cantidad utilizada${form.producto_id ? ` (${productosInventario.find(p => p.id === form.producto_id)?.unidad || ''})` : ''}`} type="number" value={form.cantidad_inventario} onChange={cantidad_inventario => setForm(f => ({ ...f, cantidad_inventario }))} />
+          </ModalGrid>
+        </ModalSection>}
 
         <ModalSection title="Detalles opcionales" icon="ti-adjustments-horizontal" collapsible defaultOpen={Boolean(form.id)} badge={form.id ? '' : 'origen, costo, sustrato, notas'}>
           <ModalGrid>
@@ -554,7 +622,7 @@ export default function Vivero() {
         icon="ti-vaccine"
         eyebrow={detalle ? `${detalle.cultivo}${detalle.variedad ? ` · ${detalle.variedad}` : ''}` : 'Tratamiento'}
         title={tratForm.id ? 'Editar tratamiento' : 'Nuevo tratamiento'}
-        label="Tratamiento de vivero"
+        label="Tratamiento de plantines"
         busy={saving}
         onClose={() => setModalTratamiento(false)}
         onSubmit={guardarTratamiento}

@@ -4,7 +4,7 @@ export const MODULES = [
   { key: 'historial', label: 'Historial', path: '/historial' },
   { key: 'mapa', label: 'Mapa', path: '/mapa' },
   { key: 'agenda', label: 'Agenda', path: '/agenda' },
-  { key: 'vivero', label: 'Vivero', path: '/vivero' },
+  { key: 'vivero', label: 'Plantines', path: '/vivero' },
   { key: 'asistencia', label: 'Asistencia', path: '/asistencia', sensitive: true },
   { key: 'cosecha', label: 'Cosecha', path: '/cosecha' },
   { key: 'ventas', label: 'Ventas', path: '/ventas' },
