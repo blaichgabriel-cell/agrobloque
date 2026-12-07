@@ -390,8 +390,7 @@ export default function FichaBloque() {
       supabase.from('abonos').select('*').order('nombre'),
       supabase.from('productos').select('id, nombre, unidad, stock_actual, activo, categorias_producto(nombre)').eq('activo', true).order('nombre'),
     ])
-    const productosBase = (productosData || []).filter(esAbonoBase)
-    const productoPorNombre = new Map(productosBase.map(producto => [normalizarNombre(producto.nombre), producto]))
+    const productoPorNombre = new Map((productosData || []).map(producto => [normalizarNombre(producto.nombre), producto]))
     const conservar = new Set(idsConservados)
     const vistos = new Set()
     const lista = [...(abonosData || [])]
@@ -523,12 +522,12 @@ export default function FichaBloque() {
     if (abonosError || productosError || consumosError) throw (abonosError || productosError || consumosError)
 
     const abonoPorId = new Map((catalogoAbonos || []).map(item => [item.id, item]))
-    const productoPorNombre = new Map((productosData || []).filter(esAbonoBase).map(item => [normalizarNombre(item.nombre), item]))
+    const productoPorNombre = new Map((productosData || []).map(item => [normalizarNombre(item.nombre), item]))
     const registrados = new Set((yaRegistrados || []).map(item => item.producto_id))
     const pendientes = conCantidad.map(item => {
       const abono = abonoPorId.get(item.abono_id)
       const producto = productoPorNombre.get(normalizarNombre(abono?.nombre))
-      if (!producto) throw new Error(`${abono?.nombre || 'El abono'} no está activo en Inventario como “Abono de base”.`)
+      if (!producto) throw new Error(`${abono?.nombre || 'El abono'} no está activo en Inventario con el mismo nombre.`)
       const cantidad = cantidadEnUnidadStock(item.cantidad, item.unidad || 'kg', producto.unidad || 'kg')
       if (cantidad === null) throw new Error(`La unidad de ${abono.nombre} no coincide con la unidad de su inventario.`)
       return { item, abono, producto, cantidad }
@@ -1857,9 +1856,9 @@ export default function FichaBloque() {
         </ModalSection>
 
         <ModalSection title="Abonos de base" icon="ti-garden-cart" collapsible defaultOpen={form.abonos_ids.length > 0 || abonos.length > 0} badge={form.abonos_ids.length ? `${form.abonos_ids.length} elegidos` : 'opcional'}>
-          <p className="apple-note">La lista muestra una sola vez los abonos de base activos en Inventario. La cantidad usada se descuenta del stock y se suma automáticamente al costo del bloque.</p>
+          <p className="apple-note">La lista muestra una sola vez los abonos que también están activos en Inventario, sin importar su categoría. La cantidad usada se descuenta del stock y se suma automáticamente al costo del bloque.</p>
           {abonoRapidoError && <small className="apple-field__hint is-error" role="alert">{abonoRapidoError}</small>}
-          {abonos.length === 0 && <p className="apple-empty">No hay abonos de base activos. Cargalos primero en Inventario con su cantidad y precio.</p>}
+          {abonos.length === 0 && <p className="apple-empty">No hay abonos activos vinculados. Cargalos primero en Inventario con el mismo nombre, cantidad y precio.</p>}
           {abonos.length > 0 && (
             <div className="apple-rows">
               {abonos.map(a => {
