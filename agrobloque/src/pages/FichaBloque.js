@@ -347,11 +347,13 @@ export default function FichaBloque() {
             .eq('plantacion_id', activa.id),
           supabase.from('costos')
             .select('id, monto, fecha, tipo, descripcion, plantacion_id, anulada')
-            .eq('bloque_id', id)
-            .gte('fecha', activa.fecha_siembra || '2000-01-01'),
+            .eq('bloque_id', id),
         ])
         const consumos = (consumosResultado.data || []).filter(item => !item.anulado)
-        const manuales = (costosResultado.data || []).filter(item => !item.anulada && (!item.plantacion_id || item.plantacion_id === activa.id))
+        const inicioCiclo = activa.fecha_siembra || '2000-01-01'
+        const manuales = (costosResultado.data || []).filter(item => !item.anulada && (
+          item.plantacion_id === activa.id || (!item.plantacion_id && String(item.fecha || '') >= inicioCiclo)
+        ))
         const fumigaciones = consumos.filter(item => item.origen_tipo === 'consumo_fumigacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const abonosBase = consumos.filter(item => item.origen_tipo === 'consumo_abono_base').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
         const fertilizaciones = consumos.filter(item => item.origen_tipo === 'consumo_fertilizacion').reduce((suma, item) => suma + Number(item.costo_total || 0), 0)
