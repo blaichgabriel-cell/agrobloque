@@ -1,5 +1,6 @@
 ﻿import React, { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
+import { useRef } from 'react'
 import { Skeleton } from '../components/UI'
 import ModalConfirm from '../components/ModalConfirm'
 import UnifiedFormModal, { ModalSection, ModalGrid, ModalField, ModalGroup, DateQuickField, ChoiceChips, BlockChips, resumenPie, fechaIso } from '../components/UnifiedFormModal'
@@ -133,7 +134,11 @@ export default function FichaBloque() {
   const [showMuerte, setShowMuerte] = useState(false)
   const [confirmar, setConfirmar] = useState(null)
 
-  const [form, setForm] = useState({ cultivo_id:'', variedad_texto:'', fecha_siembra:'', cantidad_plantas:'', abonos_ids:[], abonos_cantidades:{} })
+  const [form, setForm] = useState({ cultivo_id:'', variedad_texto:'', fecha_siembra:'', cantidad_plantas:'', abonos_ids:[], abonos_cantidades:{}, insumos:[] })
+  const [productosInventario, setProductosInventario] = useState([])
+  const [showUsoInsumo, setShowUsoInsumo] = useState(false)
+  const [formInsumo, setFormInsumo] = useState({ producto_id:'', cantidad:'', unidad:'kg', fecha:fechaIso(0) })
+  const [insumoError, setInsumoError] = useState('')
   const [formMuerte, setFormMuerte] = useState({ cantidad:'', causa:'Enfermedad', descripcion:'' })
   const [nuevoCultivoNombre, setNuevoCultivoNombre] = useState('')
   const [cultivoRapidoError, setCultivoRapidoError] = useState('')
@@ -150,6 +155,7 @@ export default function FichaBloque() {
   useEffect(() => { let activo=true; esAdministradorGeneral().then(valor => { if (activo) setPuedeVerQr(valor) }); return () => { activo=false } }, [])
   const [mensajeExito, setMensajeExito] = useState('')
   const [showQuickActions, setShowQuickActions] = useState(false)
+  const autoAbonosRef = useRef('')
 
   const abrirEditarNombre = () => {
     setNombreBloque(bloque?.codigo || '')
@@ -402,17 +408,25 @@ export default function FichaBloque() {
     return { lista, error:abonosError || productosError }
   }
 
+  const cargarProductosInventario = async () => {
+    const { data, error } = await supabase.from('productos').select('id, nombre, unidad, stock_actual, activo, categorias_producto(nombre)').eq('activo', true).order('nombre')
+    const lista = data || []
+    setProductosInventario(lista)
+    return { lista, error }
+  }
+
   const abrirNuevaPlantacion = async () => {
     setCultivosLoading(true)
-    const [{ data: cultivosData, error: cultivosError }, catalogo] = await Promise.all([
+    const [{ data: cultivosData, error: cultivosError }, catalogo, inventario] = await Promise.all([
       supabase.from('cultivos').select('*').order('nombre'),
       cargarAbonosDisponibles(),
+      cargarProductosInventario(),
     ])
     setCultivos(cultivosData || [])
-    setForm({ cultivo_id:'', variedad_texto:'', fecha_siembra:'', cantidad_plantas:'', abonos_ids:[], abonos_cantidades:{} })
+    setForm({ cultivo_id:'', variedad_texto:'', fecha_siembra:'', cantidad_plantas:'', abonos_ids:[], abonos_cantidades:{}, insumos:[] })
     setNuevoCultivoNombre('')
     setCultivoRapidoError(cultivosError ? `No se pudo cargar el catálogo de cultivos: ${cultivosError.message}` : '')
-    setAbonoRapidoError(catalogo.error ? `No se pudo cargar el catálogo de abonos: ${catalogo.error.message}` : '')
+    setAbonoRapidoError(catalogo.error ? `No se pudo cargar el catálogo de abonos: ${catalogo.error.message}` : inventario.error ? `No se pudo cargar el inventario: ${inventario.error.message}` : '')
     setCultivosLoading(false)
     setPlantacionFormError('')
     setShowNuevaPlantacion(true)
@@ -439,7 +453,8 @@ export default function FichaBloque() {
       fecha_siembra: plantacionActiva?.fecha_siembra || '',
       cantidad_plantas: plantacionActiva?.cantidad_plantas ?? plantacionActiva?.densidad_plantas_m2 ?? '',
       abonos_ids: abIds,
-      abonos_cantidades: abCants
+      abonos_cantidades: abCants,
+      insumos:[],
     })
     setNuevoCultivoNombre('')
     setCultivoRapidoError('')
@@ -541,19 +556,79 @@ export default function FichaBloque() {
     return pendientes.length
   }
 
-  const regularizarAbonosDelCiclo = async () => {
+  const registrarConsumosInventario = async (plantacionId, items, fecha, origenId = plantacionId) => {
+    const validos = (items || []).filter(item => item.producto_id && Number(String(item.cantidad || '').replace(',', '.')) > 0)
+    if (!plantacionId || validos.length === 0) return 0
+    const vistos = new Set()
+    const preparados = validos.map(item => {
+      const producto = productosInventario.find(p => p.id === item.producto_id)
+      if (!producto) throw new Error('Uno de los insumos ya no está disponible en Inventario.')
+      if (vistos.has(producto.id)) throw new Error(`${producto.nombre} está repetido. Dejá una sola cantidad.`)
+      vistos.add(producto.id)
+      const cantidad = cantidadEnUnidadStock(item.cantidad, item.unidad || producto.unidad, producto.unidad)
+      if (cantidad === null) throw new Error(`La unidad indicada para ${producto.nombre} no coincide con la del inventario.`)
+      if (cantidad > Number(producto.stock_actual || 0)) throw new Error(`Stock insuficiente de ${producto.nombre}: hay ${fmtKg(producto.stock_actual)} ${producto.unidad || ''}.`)
+      return { producto, cantidad }
+    })
+    for (const { producto, cantidad } of preparados) {
+      const { error } = await supabase.rpc('consumir_stock_valorizado', {
+        p_producto_id:producto.id,
+        p_cantidad:cantidad,
+        p_tipo:'consumo_plantacion',
+        p_origen_id:origenId,
+        p_plantacion_id:plantacionId,
+        p_bloque_id:id,
+        p_fecha:fecha || fechaIso(0),
+        p_detalle:`Insumo del bloque · ${producto.nombre} · Bloque ${bloque?.codigo || ''}`,
+      })
+      if (error) throw error
+    }
+    return preparados.length
+  }
+
+  const regularizarAbonosDelCiclo = async (automatico = false) => {
     if (!plantacionActiva) return
-    setSaving(true)
+    if (!automatico) setSaving(true)
     setPlantacionFormError('')
     try {
       const cantidad = await registrarConsumosAbonoBase(plantacionActiva.id, abonosPlantacion, plantacionActiva.fecha_siembra)
-      toast.success(cantidad ? 'Abonos agregados al costo' : 'Los abonos ya estaban contabilizados')
+      if (cantidad) toast.success('Costo de abonos actualizado automáticamente')
       await fetchData()
     } catch (error) {
-      setPlantacionFormError(`No se pudieron contabilizar los abonos: ${error.message || 'revisá el inventario.'}`)
+      toast.error('No se pudo calcular el costo de los abonos', { description:error.message || 'Revisá el inventario.' })
     } finally {
-      setSaving(false)
+      if (!automatico) setSaving(false)
     }
+  }
+
+  useEffect(() => {
+    if (!plantacionActiva?.id || costosCiclo.loading || !abonosPlantacion.some(item => Number(String(item.cantidad || '').replace(',', '.')) > 0)) return
+    if ((costosCiclo.consumos || []).some(item => item.origen_tipo === 'consumo_abono_base')) return
+    if (autoAbonosRef.current === plantacionActiva.id) return
+    autoAbonosRef.current = plantacionActiva.id
+    regularizarAbonosDelCiclo(true)
+  }, [plantacionActiva?.id, abonosPlantacion, costosCiclo.loading, costosCiclo.consumos])
+
+  const abrirUsoInsumo = async () => {
+    setInsumoError('')
+    await cargarProductosInventario()
+    setFormInsumo({ producto_id:'', cantidad:'', unidad:'kg', fecha:fechaIso(0) })
+    setShowUsoInsumo(true)
+  }
+
+  const guardarUsoInsumo = async () => {
+    const producto = productosInventario.find(item => item.id === formInsumo.producto_id)
+    if (!producto || !Number(String(formInsumo.cantidad || '').replace(',', '.'))) return setInsumoError('Elegí el producto y cargá la cantidad utilizada.')
+    setSaving(true); setInsumoError('')
+    try {
+      const origenId = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : plantacionActiva.id
+      await registrarConsumosInventario(plantacionActiva.id, [{ ...formInsumo, unidad:formInsumo.unidad || producto.unidad }], formInsumo.fecha, origenId)
+      setShowUsoInsumo(false)
+      toast.success('Insumo contabilizado', { description:`${producto.nombre} · ${formInsumo.cantidad} ${formInsumo.unidad || producto.unidad}` })
+      await fetchData()
+    } catch (error) {
+      setInsumoError(error.message || 'No se pudo registrar el consumo.')
+    } finally { setSaving(false) }
   }
 
   const guardarPlantacionCompatible = async (payload, plantacionId = null) => {
@@ -620,6 +695,7 @@ export default function FichaBloque() {
       }
       }
       await registrarConsumosAbonoBase(nueva?.id, abonosParaBase(abonosIds), form.fecha_siembra)
+      await registrarConsumosInventario(nueva?.id, form.insumos || [], form.fecha_siembra)
       setShowNuevaPlantacion(false)
       await registrarAuditoria({ accion:'Registro plantacion', modulo:'Bloque', tabla:'plantaciones', registroId:nueva?.id || '', detalle:`Bloque ${bloque?.codigo || ''}` })
       await fetchData()
@@ -1421,6 +1497,7 @@ export default function FichaBloque() {
             {canFum.create && <button className="ag-small-action ui-0ea43e" type="button" onClick={() => abrirCargaRapida('fumigaciones')}><i className="ti ti-spray" aria-hidden="true" /> Fumigación <i className="ti ti-arrow-up-right" aria-hidden="true" /></button>}
             {canFert.create && <button className="ag-small-action ui-228318" type="button" onClick={() => abrirCargaRapida('fertilizacion')}><i className="ti ti-leaf" aria-hidden="true" /> Fertilización <i className="ti ti-arrow-up-right" aria-hidden="true" /></button>}
             {canCos.create && <button className="ag-small-action ui-f0ca92" type="button" onClick={() => abrirCargaRapida('cosecha')}><i className="ti ti-cut" aria-hidden="true" /> Cosecha <i className="ti ti-arrow-up-right" aria-hidden="true" /></button>}
+            {can.edit && plantacionActiva && <button className="ag-small-action ui-f0ca92" type="button" onClick={abrirUsoInsumo}><i className="ti ti-package" aria-hidden="true" /> Usar insumo <i className="ti ti-arrow-up-right" aria-hidden="true" /></button>}
             {can.edit && plantacionActiva && <button className="ag-small-action ui-f0ca92" type="button" onClick={() => navigate(`/costos?nuevo=1&bloque=${bloque.id}&plantacion=${plantacionActiva.id}`)}><i className="ti ti-coin" aria-hidden="true" /> Costo directo <i className="ti ti-arrow-up-right" aria-hidden="true" /></button>}
             <button className="ag-small-action ui-f0ca92" type="button" onClick={() => navigate(`/rentabilidad?bloque=${bloque.id}`)}><i className="ti ti-chart-line" aria-hidden="true" /> Rentabilidad <i className="ti ti-arrow-up-right" aria-hidden="true" /></button>
           </div>}
@@ -1503,7 +1580,7 @@ export default function FichaBloque() {
                     <button type="button" onClick={() => setDetalleCostos('fertilizaciones')}><i className="ti ti-leaf" /><small>Fertilizaciones</small><strong>Gs. {fmtGs(costosCiclo.fertilizaciones)}</strong><em>Ver detalle <i className="ti ti-chevron-right" /></em></button>
                     <button type="button" onClick={() => setDetalleCostos('manuales')}><i className="ti ti-receipt" /><small>Gastos directos</small><strong>Gs. {fmtGs(costosCiclo.manuales)}</strong><em>Ver detalle <i className="ti ti-chevron-right" /></em></button>
                   </div>}
-                  <div className="block-cost-card__foot"><span>Incluye insumos consumidos y gastos asignados a este bloque. No reparte jornales generales del campo.</span><span className="block-cost-card__foot-actions">{abonosPlantacion.some(a => Number(String(a.cantidad || '').replace(',', '.')) > 0) && !(costosCiclo.consumos || []).some(c => c.origen_tipo === 'consumo_abono_base') && <button type="button" onClick={regularizarAbonosDelCiclo} disabled={saving}><i className="ti ti-receipt" /> Contabilizar abonos</button>}<button type="button" onClick={() => navigate(`/rentabilidad?bloque=${bloque.id}`)}>Ver rentabilidad <i className="ti ti-arrow-up-right" /></button></span></div>
+                  <div className="block-cost-card__foot"><span>Incluye automáticamente los insumos descontados del inventario y los gastos asignados a este bloque. No reparte jornales generales del campo.</span><button type="button" onClick={() => navigate(`/rentabilidad?bloque=${bloque.id}`)}>Ver rentabilidad <i className="ti ti-arrow-up-right" /></button></div>
                 </section>
 
                 <div className="ui-e4712c">
@@ -1748,6 +1825,7 @@ export default function FichaBloque() {
           { solo: cultivos.find(c => c.id === form.cultivo_id)?.nombre || '' },
           { n: parseLocaleInteger(form.cantidad_plantas, 0) || '', texto: 'plantas', uno: 'planta' },
           { n: form.abonos_ids.length, texto: 'abonos', uno: 'abono' },
+          { n: (form.insumos || []).length, texto: 'otros insumos', uno: 'otro insumo' },
         ]) || 'Elegí el cultivo y la fecha de siembra'}
       >{() => <>
         <ModalSection title="Qué se planta" icon="ti-seeding">
@@ -1806,7 +1884,44 @@ export default function FichaBloque() {
             </div>
           )}
         </ModalSection>
+
+        {!showEditarPlantacion && <ModalSection title="Otros insumos utilizados" icon="ti-package" collapsible defaultOpen={(form.insumos || []).length > 0} badge={(form.insumos || []).length ? `${form.insumos.length} cargados` : 'opcional'}>
+          <p className="apple-note">Podés cargar semillas, plantines, sustratos o cualquier producto activo. Al guardar la plantación se descuentan del inventario y su valor entra directamente al costo del bloque.</p>
+          {(form.insumos || []).map((item, indice) => {
+            const producto = productosInventario.find(p => p.id === item.producto_id)
+            return <div className="apple-row" key={`insumo-${indice}`}>
+              <select className="apple-control" aria-label={`Insumo ${indice + 1}`} value={item.producto_id} onChange={e => { const elegido=productosInventario.find(p => p.id === e.target.value); setForm(f => ({ ...f, insumos:f.insumos.map((fila,i) => i===indice ? { ...fila, producto_id:e.target.value, unidad:elegido?.unidad || 'kg' } : fila) })) }}>
+                <option value="">Elegí un producto…</option>
+                {productosInventario.filter(p => !esAbonoBase(p)).map(p => <option key={p.id} value={p.id}>{p.nombre} · {fmtKg(p.stock_actual)} {p.unidad || ''}</option>)}
+              </select>
+              <input className="apple-control apple-control--num" aria-label={`Cantidad de ${producto?.nombre || 'insumo'}`} type="text" inputMode="decimal" placeholder="Cantidad" value={item.cantidad} onChange={e => setForm(f => ({ ...f, insumos:f.insumos.map((fila,i) => i===indice ? { ...fila, cantidad:e.target.value.replace(/[^0-9.,]/g, '') } : fila) }))} />
+              <span className="apple-row__unit">{producto?.unidad || item.unidad || ''}</span>
+              <button type="button" className="apple-row__remove" onClick={() => setForm(f => ({ ...f, insumos:f.insumos.filter((_,i) => i!==indice) }))} aria-label="Quitar insumo"><i className="ti ti-x" /></button>
+            </div>
+          })}
+          <button type="button" className="apple-add" onClick={() => setForm(f => ({ ...f, insumos:[...(f.insumos || []), { producto_id:'', cantidad:'', unidad:'kg' }] }))}><i className="ti ti-plus" /> Agregar insumo</button>
+        </ModalSection>}
       </>}</UnifiedFormModal>
+
+      <UnifiedFormModal
+        open={showUsoInsumo}
+        tone="bloques"
+        icon="ti-package"
+        eyebrow={`Bloque ${bloque?.codigo || ''}`}
+        title="Registrar insumo utilizado"
+        subtitle="El stock y el costo del bloque se actualizan juntos al guardar."
+        label="Registrar insumo utilizado"
+        busy={saving}
+        onClose={() => setShowUsoInsumo(false)}
+        onSubmit={guardarUsoInsumo}
+        submitLabel="Registrar consumo"
+        error={insumoError}
+        summary={formInsumo.producto_id ? resumenPie([{ solo:productosInventario.find(p => p.id === formInsumo.producto_id)?.nombre || '' }, { solo:formInsumo.cantidad ? `${formInsumo.cantidad} ${formInsumo.unidad}` : '' }]) : 'Producto y cantidad utilizada'}
+      >{() => <ModalSection title="Consumo del inventario" icon="ti-package-export">
+        <ModalField label="Producto *"><select className="apple-control" data-autofocus value={formInsumo.producto_id} onChange={e => { const producto=productosInventario.find(p => p.id === e.target.value); setFormInsumo(f => ({ ...f, producto_id:e.target.value, unidad:producto?.unidad || 'kg' })) }}><option value="">Elegí un producto…</option>{productosInventario.map(p => <option key={p.id} value={p.id}>{p.nombre} · disponible {fmtKg(p.stock_actual)} {p.unidad || ''}</option>)}</select></ModalField>
+        <ModalGrid><ModalField label="Cantidad utilizada *"><input className="apple-control apple-control--num" type="text" inputMode="decimal" value={formInsumo.cantidad} onChange={e => setFormInsumo(f => ({ ...f, cantidad:e.target.value.replace(/[^0-9.,]/g, '') }))} placeholder="0" /></ModalField><ModalField label="Unidad"><input className="apple-control" value={formInsumo.unidad} disabled /></ModalField></ModalGrid>
+        <DateQuickField label="Fecha de uso" required value={formInsumo.fecha} onChange={fecha => setFormInsumo(f => ({ ...f, fecha }))} />
+      </ModalSection>}</UnifiedFormModal>
 
       {/* Editar el nombre del bloque */}
       <UnifiedFormModal

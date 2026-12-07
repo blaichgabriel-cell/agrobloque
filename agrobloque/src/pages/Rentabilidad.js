@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { Skeleton } from '../components/UI'
 import { fmtGs } from '../format'
@@ -30,6 +31,7 @@ const costoFertilizacion = (registro, productos) => (registro.soluciones || []).
 }, 0)
 
 export default function Rentabilidad({ campoActivo }) {
+  const navigate = useNavigate()
   const [datos, setDatos] = useState({ bloques:[], plantaciones:[], ventas:[], costos:[], fumigaciones:[], fertilizaciones:[], productos:[], muertes:[], cosechas:[], consumos:[] })
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -111,7 +113,9 @@ export default function Rentabilidad({ campoActivo }) {
     })
 
     const filas = datos.bloques.map(bloque => {
-      const plantacion = datos.plantaciones.find(p => p.bloque_id === bloque.id)
+      const plantacion = datos.plantaciones
+        .filter(p => p.bloque_id === bloque.id)
+        .sort((a, b) => Number(Boolean(b.activa)) - Number(Boolean(a.activa)) || fechaClave(b.fecha_siembra).localeCompare(fechaClave(a.fecha_siembra)))[0]
       if (!plantacion) return null
       const desde = fechaClave(plantacion.fecha_siembra) || '0000-00-00'
       const iniciales = Number(plantacion.cantidad_plantas ?? plantacion.densidad_plantas_m2 ?? 0)
@@ -139,8 +143,9 @@ export default function Rentabilidad({ campoActivo }) {
       ingresos:datos.ventas.filter(v => mesClave(v.fecha) === mes.key).reduce((s, v) => s + Number(v.total || (Number(v.kg_total || 0) * Number(v.precio_kg || 0))), 0),
       cobrado:datos.ventas.filter(v => mesClave(v.fecha) === mes.key).reduce((s, v) => s + Number(v.monto_cobrado || (v.estado_cobro === 'pagado' ? v.total : 0)), 0),
       costos:datos.costos.filter(c => mesClave(c.fecha) === mes.key).reduce((s, c) => s + Number(c.monto || 0), 0)
-        + datos.fertilizaciones.filter(f => !f.anulada && mesClave(f.fecha) === mes.key).reduce((s, f) => s + costoFertilizacion(f, productos), 0)
-        + datos.fumigaciones.filter(f => !f.anulada && mesClave(f.fecha) === mes.key).reduce((s, f) => s + (f.fumigacion_productos || []).reduce((t, item) => t + Number(item.descuento_stock ?? item.dosis ?? 0) * Number(item.productos?.precio_unitario || 0), 0), 0),
+        + datos.consumos.filter(c => !c.anulado && mesClave(c.fecha) === mes.key).reduce((s, c) => s + Number(c.costo_total || 0), 0)
+        + (datos.consumos.length ? 0 : datos.fertilizaciones.filter(f => !f.anulada && mesClave(f.fecha) === mes.key).reduce((s, f) => s + costoFertilizacion(f, productos), 0))
+        + (datos.consumos.length ? 0 : datos.fumigaciones.filter(f => !f.anulada && mesClave(f.fecha) === mes.key).reduce((s, f) => s + (f.fumigacion_productos || []).reduce((t, item) => t + Number(item.descuento_stock ?? item.dosis ?? 0) * Number(item.productos?.precio_unitario || 0), 0), 0)),
     })).map(mes => {
       const ingresos = Number.isFinite(mes.ingresos) ? mes.ingresos : 0
       const cobrado = Number.isFinite(mes.cobrado) ? mes.cobrado : 0
@@ -154,7 +159,7 @@ export default function Rentabilidad({ campoActivo }) {
 
   return <div className="ag-page profitability-page">
     <div className="profitability-header">
-      <div><small>Finanzas de producción</small><h1 className="ag-page-title">Rentabilidad</h1><p>Ingresos, costos y recuperación de cada plantación activa.</p></div>
+      <div>{bloqueSolicitado && <button type="button" className="profitability-back" onClick={() => navigate(`/bloque/${bloqueSolicitado}`)}><i className="ti ti-arrow-left" /> Volver al bloque</button>}<small>Finanzas de producción</small><h1 className="ag-page-title">Rentabilidad</h1><p>Ingresos, costos y recuperación de cada plantación activa.</p></div>
       <div className="profitability-field"><i className="ti ti-map-pin" /><span>{campoActivo?.nombre || 'Campo'}</span></div>
     </div>
     <div className="profitability-body">

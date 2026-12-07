@@ -1386,6 +1386,8 @@ html,body { -webkit-tap-highlight-color:transparent; }
 .ag-app .calendar-page__hero,.ag-app .profitability-header { padding:32px clamp(16px,3vw,42px) 18px; border-bottom:0; background:transparent; align-items:flex-end; }
 .ag-app .calendar-page__hero>div:first-child>small,.ag-app .profitability-header small { color:var(--text-tertiary); font-size:11px; font-weight:700; letter-spacing:.1em; }
 .ag-app .calendar-page__hero p,.ag-app .profitability-header p { color:var(--text-secondary); font-size:14px; }
+.profitability-back { display:inline-flex; align-items:center; gap:7px; min-height:38px; margin:0 0 14px; padding:0 13px; border:1px solid rgba(15,23,42,.1); border-radius:12px; background:rgba(255,255,255,.72); color:var(--text-primary); font-size:13px; font-weight:750; cursor:pointer; }
+.profitability-back:hover { border-color:rgba(15,23,42,.2); background:#fff; }
 .ag-app .calendar-page__body,.ag-app .profitability-body { padding:8px clamp(16px,3vw,42px) 120px; }
 .ag-app .profitability-field { min-height:44px; border-radius:14px; color:var(--text-primary); font-size:13px; font-weight:650; }
 .ag-app .profitability-field i { color:var(--bl-indigo-600); }
@@ -3039,6 +3041,7 @@ textarea.apple-control { min-height:84px; resize:vertical; line-height:1.45; }
 .apple-rows { display:grid; gap:8px; }
 .apple-row { display:grid; grid-template-columns:minmax(0,1fr) 108px 92px 44px; align-items:center; gap:8px; }
 .apple-row__name { min-width:0; display:grid; gap:6px; }
+.apple-row__unit { display:grid; place-items:center; min-height:44px; padding:0 10px; border:1px solid rgba(15,23,42,.09); border-radius:12px; background:rgba(15,23,42,.035); color:var(--text-secondary); font-size:12px; font-weight:700; }
 .apple-row__remove { width:44px; height:44px; display:grid; place-items:center; padding:0; border:1px solid transparent; border-radius:13px; background:transparent; color:var(--text-tertiary); font-size:18px; transition:background-color 160ms ease,color 160ms ease,transform 150ms var(--bl-press); }
 .apple-row__remove:active { transform:scale(.92); }
 .apple-row__info { grid-column:1/-1; margin:-2px 2px 4px; color:var(--text-tertiary); font-size:11.5px; line-height:1.4; overflow-wrap:anywhere; }
@@ -3091,6 +3094,7 @@ textarea.apple-control { min-height:84px; resize:vertical; line-height:1.45; }
   .apple-row__name { grid-column:1/-1; }
   .apple-row>.apple-control--num { grid-column:1; }
   .apple-row>select.apple-control { grid-column:2; }
+  .apple-row__unit { grid-column:2; grid-row:2; }
   .apple-row__remove { grid-column:3; }
   .apple-row__info,.apple-row__alert { grid-column:1/-1; }
 }
