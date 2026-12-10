@@ -37,6 +37,12 @@ const fechaLocal = () => {
 const UNIDADES_USO = ['g', 'kg', 'cc', 'ml', 'L', 'unidades']
 const OTRO_PRODUCTO = '__otro'
 const productoVacio = () => ({ categoria_nombre:'', producto_id:'', producto_nombre:'', cantidad:'', unidad_uso:'g', libre:false })
+const limpiarDecimal = (valor) => {
+  const limpio = String(valor || '').replace(/[^0-9.,]/g, '')
+  const separador = limpio.search(/[.,]/)
+  return separador < 0 ? limpio : `${limpio.slice(0, separador + 1)}${limpio.slice(separador + 1).replace(/[.,]/g, '')}`
+}
+const numeroDecimal = (valor) => Number(String(valor || '').replace(',', '.')) || 0
 
 const normalizarUnidad = (unidad = '') => {
   const u = String(unidad).trim().toLowerCase()
@@ -56,7 +62,7 @@ const unidadUsoDefault = (unidadStock = '') => {
 }
 
 const convertirAStock = (cantidad, unidadUso, unidadStock) => {
-  const valor = Number(String(cantidad || '').replace(',', '.')) || 0
+  const valor = numeroDecimal(cantidad)
   const uso = normalizarUnidad(unidadUso)
   const stock = normalizarUnidad(unidadStock)
   if (valor <= 0) return 0
@@ -69,7 +75,7 @@ const convertirAStock = (cantidad, unidadUso, unidadStock) => {
 }
 
 const multiplicadorTanques = (tanques) => {
-  const valor = Number(String(tanques || '').replace(',', '.')) || 0
+  const valor = numeroDecimal(tanques)
   return valor > 0 ? valor : 1
 }
 
@@ -214,7 +220,7 @@ export default function Fumigaciones({ campoActivo = null }) {
 
   const actualizarTanquesBloque = (bloqueId, valor) => setForm(f => ({
     ...f,
-    bloques_tanques:{ ...(f.bloques_tanques || {}), [bloqueId]:valor.replace(/[^0-9]/g, '') },
+    bloques_tanques:{ ...(f.bloques_tanques || {}), [bloqueId]:limpiarDecimal(valor) },
   }))
 
   const actualizarLitrosBloque = (bloqueId, valor) => setForm(f => ({
@@ -509,7 +515,7 @@ export default function Fumigaciones({ campoActivo = null }) {
       if (bloquesSinLitros.length) return setFormError('Indicá cuántos litros recibió cada bloque seleccionado.')
       if (litrosAsignados > litrosPreparados + 0.0001) return setFormError(`Distribuiste ${fmtCantidad(litrosAsignados)} L, pero solo preparaste ${fmtCantidad(litrosPreparados)} L.`)
     } else {
-      const bloquesSinTanques = form.bloques_ids.filter(id => Number(form.bloques_tanques?.[id] || (form.bloques_ids.length === 1 ? form.tanques_cantidad : 0)) <= 0)
+      const bloquesSinTanques = form.bloques_ids.filter(id => numeroDecimal(form.bloques_tanques?.[id] || (form.bloques_ids.length === 1 ? form.tanques_cantidad : 0)) <= 0)
       if (bloquesSinTanques.length) return setFormError('Indicá la cantidad de tanques utilizada en cada bloque.')
     }
     const usaProductosLibres = form.productos_form.some(p => !p.producto_id && p.producto_nombre?.trim())
@@ -535,13 +541,13 @@ export default function Fumigaciones({ campoActivo = null }) {
         tipo: form.tipo,
         fecha: form.fecha,
         operario: (form.operarios_nombres?.length ? form.operarios_nombres.join(', ') : form.operario) || null,
-        tanques_cantidad: Number(form.tanques_cantidad) || null,
-        tanque_litros: Number(form.tanque_litros) || null,
+        tanques_cantidad: numeroDecimal(form.tanques_cantidad) || null,
+        tanque_litros: numeroDecimal(form.tanque_litros) || null,
         notas: [form.notas, notaCompartida].filter(Boolean).join(' ') || null,
       }
 
       if (form.id) {
-        const tanquesEdicion = Number(form.bloques_tanques?.[form.bloques_ids[0]] || form.tanques_cantidad) || null
+        const tanquesEdicion = numeroDecimal(form.bloques_tanques?.[form.bloques_ids[0]] || form.tanques_cantidad) || null
         payload.tanques_cantidad = tanquesEdicion
         // Todo en una sola operación de la base: si algo falla, no se guarda nada (ni el stock queda a medias).
         const { data: atomico, error: atomicoError } = await supabase.rpc('editar_fumigacion', { p_id: form.id, p: { ...payload, ...armarDetalleAtomico(form.bloques_ids, tanquesEdicion) } })
@@ -571,7 +577,7 @@ export default function Fumigaciones({ campoActivo = null }) {
       } else {
         const tanquesDelBloque = (bloqueId) => {
           const litrosBloque = Number(String(form.bloques_litros?.[bloqueId] || '').replace(',', '.')) || 0
-          return compartido ? litrosBloque / litrosTanque : Number(form.bloques_tanques?.[bloqueId] || form.tanques_cantidad) || 0
+          return compartido ? litrosBloque / litrosTanque : numeroDecimal(form.bloques_tanques?.[bloqueId] || form.tanques_cantidad)
         }
         // Todas las fumigaciones (una por bloque) con sus productos y el descuento de stock, en una sola operación de la base.
         const { data: atomico, error: atomicoError } = await supabase.rpc('registrar_fumigaciones', { p: {
@@ -624,7 +630,7 @@ export default function Fumigaciones({ campoActivo = null }) {
       const productosPlan = form.productos_form.map(item => item.producto_nombre || productos.find(p => p.id === item.producto_id)?.nombre).filter(Boolean).join(' + ')
       const tareas = form.bloques_ids.map(bloqueId => {
         const bloque = bloques.find(b => b.id === bloqueId)
-        const tanques = Number(form.bloques_tanques?.[bloqueId] || 0)
+        const tanques = numeroDecimal(form.bloques_tanques?.[bloqueId])
         const litrosCompartidos = Number(String(form.bloques_litros?.[bloqueId] || '').replace(',', '.')) || 0
         return {
           tipo:'fumigacion', campo_id:form.campo_id, bloque_id:bloqueId, fecha_programada:form.fecha, prioridad:'normal', completada:false,
@@ -711,7 +717,7 @@ export default function Fumigaciones({ campoActivo = null }) {
   const compartidoActivo = !form.id && form.distribucion === 'compartido'
   const litrosTanqueForm = Number(String(form.tanque_litros || '').replace(',', '.')) || 0
   const litrosAsignadosForm = form.bloques_ids.reduce((total, id) => total + (Number(String(form.bloques_litros?.[id] || '').replace(',', '.')) || 0), 0)
-  const tanquesSumados = form.bloques_ids.reduce((total, id) => total + (Number(form.bloques_tanques?.[id]) || 0), 0)
+  const tanquesSumados = form.bloques_ids.reduce((total, id) => total + numeroDecimal(form.bloques_tanques?.[id]), 0)
   const totalTanquesForm = compartidoActivo ? litrosAsignadosForm / (litrosTanqueForm || 1) : tanquesSumados
   const valoresTanques = [...new Set(form.bloques_ids.map(id => form.bloques_tanques?.[id] ?? ''))]
   const tanquesComunes = valoresTanques.length === 1 ? valoresTanques[0] : ''
@@ -922,7 +928,7 @@ export default function Fumigaciones({ campoActivo = null }) {
               </ModalField>
             ) : (
               <ModalField label={form.bloques_ids.length > 1 ? 'Tanques en cada bloque' : 'Tanques usados'}>
-                <input className="apple-control apple-control--num" type="text" inputMode="numeric" pattern="[0-9]*" enterKeyHint="next" value={tanquesComunes} onWheel={e => e.currentTarget.blur()} onChange={e => fijarTanquesTodos(e.target.value.replace(/[^0-9]/g, ''))} placeholder={form.bloques_ids.length > 1 && tanquesComunes === '' && form.bloques_ids.some(id => form.bloques_tanques?.[id]) ? 'Varía' : 'Ej: 4'} disabled={!form.bloques_ids.length} />
+                <input className="apple-control apple-control--num" type="text" inputMode="decimal" enterKeyHint="next" value={tanquesComunes} onWheel={e => e.currentTarget.blur()} onChange={e => fijarTanquesTodos(limpiarDecimal(e.target.value))} placeholder={form.bloques_ids.length > 1 && tanquesComunes === '' && form.bloques_ids.some(id => form.bloques_tanques?.[id]) ? 'Varía' : 'Ej: 1,5'} disabled={!form.bloques_ids.length} />
               </ModalField>
             )}
           </ModalGrid>
@@ -936,7 +942,7 @@ export default function Fumigaciones({ campoActivo = null }) {
                 const compartido = form.distribucion === 'compartido' && !form.id
                 return <label className="apple-mini" key={bloqueId}>
                   <b title={bloque?.codigo || ''}>{bloque?.codigo || '—'}<small className="apple-mini__crop"><i className="ti ti-leaf" aria-hidden="true" />{getCultivoBloque(bloque) || 'Sin cultivo'}</small></b>
-                  <input className="apple-bare" type="text" inputMode={compartido ? 'decimal' : 'numeric'} enterKeyHint="next" aria-label={`${compartido ? 'Litros' : 'Tanques'} del bloque ${bloque?.codigo || ''}`} value={(compartido ? form.bloques_litros?.[bloqueId] : form.bloques_tanques?.[bloqueId]) || ''} onWheel={e => e.currentTarget.blur()} onChange={e => compartido ? actualizarLitrosBloque(bloqueId, e.target.value) : actualizarTanquesBloque(bloqueId, e.target.value)} placeholder={compartido ? 'L' : '0'} />
+                  <input className="apple-bare" type="text" inputMode="decimal" enterKeyHint="next" aria-label={`${compartido ? 'Litros' : 'Tanques'} del bloque ${bloque?.codigo || ''}`} value={(compartido ? form.bloques_litros?.[bloqueId] : form.bloques_tanques?.[bloqueId]) || ''} onWheel={e => e.currentTarget.blur()} onChange={e => compartido ? actualizarLitrosBloque(bloqueId, e.target.value) : actualizarTanquesBloque(bloqueId, e.target.value)} placeholder={compartido ? 'L' : '0'} />
                 </label>
               })}
             </div>
