@@ -2773,7 +2773,7 @@ img.bl-logo--sobre-oscuro { display:none !important; }
   .ag-app [data-sheet-save] { --barra:#FFFFFF; position:sticky; bottom:var(--teclado,0px); z-index:6; box-shadow:0 0 0 18px var(--barra),0 -26px 20px 4px var(--barra); }
   .ag-app div[data-sheet-save] { margin-top:12px; padding:6px 0 calc(6px + env(safe-area-inset-bottom,0px)); border-radius:0; background:var(--barra); }
   [data-theme='dark'] .ag-app [data-sheet-save] { --barra:#0E1A15; }
-  
+
   /* Costos manuales: tarjeta de 3 niveles (ícono + descripción / importe) con editar y eliminar de 44 px. */
   .ag-app .ui-9760f1.ui-9760f1.ui-9760f1 { display:grid; grid-template-columns:36px minmax(0,1fr) auto auto; grid-template-rows:auto auto; column-gap:10px; row-gap:2px; align-items:center; }
   .ag-app .ui-9760f1>.ui-94c3f8 { grid-row:1/3; }
@@ -3582,15 +3582,18 @@ textarea.apple-control { min-height:84px; resize:vertical; line-height:1.45; }
 .cost-segmented button.is-active { color:var(--text-primary); }
 [data-theme='dark'] .cost-segmented::before { background:rgba(255,255,255,.14); box-shadow:inset 0 1px 0 rgba(255,255,255,.08); }
 .cost-selects { display:flex; flex:1 1 420px; flex-wrap:wrap; justify-content:flex-end; gap:8px; min-width:0; }
-.cost-select,.cost-search { position:relative; display:flex; align-items:center; min-width:0; }
-.cost-select>i,.cost-search>i { position:absolute; left:12px; color:var(--text-tertiary); font-size:16px; pointer-events:none; }
+.cost-select,.cost-search,.cost-month { position:relative; display:flex; align-items:center; min-width:0; }
+.cost-select>i,.cost-search>i,.cost-month>i { position:absolute; left:12px; color:var(--text-tertiary); font-size:16px; pointer-events:none; }
+.cost-month { flex:0 0 160px; }
+.ag-app .cost-filters .cost-month input { width:100%; min-height:42px; padding:0 10px 0 36px; border:1px solid var(--cost-line); border-radius:12px; background:var(--glass-bg-strong); color:var(--text-primary); font:600 13.5px/1.2 var(--bl-font-ui); color-scheme:light; cursor:pointer; }
 .cost-select { flex:0 1 210px; }
 .ag-app .cost-filters .cost-select select { width:100%; min-height:42px; padding:0 34px 0 36px; border:1px solid var(--cost-line); border-radius:12px; background:var(--glass-bg-strong) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center; color:var(--text-primary); font:600 13.5px/1.2 var(--bl-font-ui); text-overflow:ellipsis; -webkit-appearance:none; appearance:none; cursor:pointer; }
 .cost-search { flex:1 1 220px; }
 .ag-app .cost-filters .cost-search input { width:100%; min-height:42px; padding:0 12px 0 36px; border:1px solid var(--cost-line); border-radius:12px; background:var(--glass-bg-strong); color:var(--text-primary); font:500 13.5px/1.2 var(--bl-font-ui); }
 .ag-app .cost-filters .cost-search input::placeholder { color:var(--text-tertiary); }
-.ag-app .cost-filters .cost-select select:focus-visible,.ag-app .cost-filters .cost-search input:focus-visible { outline:none; border-color:var(--bl-indigo-600); box-shadow:0 0 0 3px rgba(99,102,241,.2); }
+.ag-app .cost-filters .cost-select select:focus-visible,.ag-app .cost-filters .cost-search input:focus-visible,.ag-app .cost-filters .cost-month input:focus-visible { outline:none; border-color:var(--bl-indigo-600); box-shadow:0 0 0 3px rgba(99,102,241,.2); }
 [data-theme='dark'] .cost-select select { color-scheme:dark; }
+[data-theme='dark'] .cost-month input { color-scheme:dark; }
 .cost-accounting-note { display:flex; align-items:flex-start; gap:11px; margin:-2px 0 14px; padding:12px 14px; border:1px solid rgba(99,102,241,.18); border-radius:15px; background:rgba(99,102,241,.07); color:var(--text-secondary); }
 .cost-accounting-note>i { flex:0 0 auto; margin-top:1px; color:var(--bl-indigo-600); font-size:19px; }
 .cost-accounting-note div { display:grid; gap:2px; }
@@ -3735,7 +3738,8 @@ textarea.apple-control { min-height:84px; resize:vertical; line-height:1.45; }
   .cost-filters { padding:8px; border-radius:18px; }
   .cost-segmented { width:100%; }
   .cost-segmented button { padding:0 6px; font-size:12.5px; }
-  .ag-app .cost-filters .cost-select select,.ag-app .cost-filters .cost-search input { min-height:44px; font-size:16px; }
+  .ag-app .cost-filters .cost-select select,.ag-app .cost-filters .cost-search input,.ag-app .cost-filters .cost-month input { min-height:44px; font-size:16px; }
+  .cost-month { flex:1 1 100%; }
   .cost-search { flex-basis:100%; }
   .cost-bento { gap:10px; grid-auto-rows:minmax(120px,auto); }
   .cost-kpi { padding:15px 16px; }
