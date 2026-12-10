@@ -30,10 +30,9 @@ const RUBROS = [
 ]
 const rubro = (key) => RUBROS.find(r => r.key === key) || RUBROS.find(r => r.key === 'operativos')
 const rubroDeTipo = (tipo) => (tipo === 'insumos' ? 'insumos' : tipo === 'mano_obra' ? 'mano_obra' : 'operativos')
-const rubroDeConsumo = (origen) => (/abono_base/.test(origen || '') ? 'abonos_base' : /fertiliz/.test(origen || '') ? 'fertilizantes' : /fumig/.test(origen || '') ? 'agroquimicos' : 'insumos')
-const detalleDeConsumo = (origen) => (/abono_base/.test(origen || '') ? 'Abono de base del cultivo' : /fertiliz/.test(origen || '') ? 'Consumo en fertilización' : /fumig/.test(origen || '') ? 'Consumo en fumigación' : 'Consumo de inventario')
+const proveedorDeNotas = (notas) => String(notas || '').match(/\[Proveedor:\s*([^\]]+)\]/i)?.[1]?.trim() || 'Sin proveedor'
 
-const PERIODOS = [['mes', 'Este mes'], ['trimestre', 'Últimos 3 meses'], ['total', 'Todo']]
+const PERIODOS = [['hoy', 'Hoy'], ['mes', 'Este mes'], ['trimestre', 'Últimos 3 meses'], ['total', 'Todo']]
 
 const parsearGs = (v) => parseInt(String(v || '').replace(/\./g, ''), 10) || 0
 const fmtGs = (n) => Math.round(Number(n) || 0).toLocaleString('es-PY')
@@ -44,11 +43,13 @@ const isoLocal = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.get
 const desdePeriodo = (periodo) => {
   if (periodo === 'total') return '2020-01-01'
   const hoy = new Date()
+  if (periodo === 'hoy') return isoLocal(hoy)
   return isoLocal(new Date(hoy.getFullYear(), hoy.getMonth() - (periodo === 'trimestre' ? 2 : 0), 1))
 }
 const textoPeriodo = (periodo) => {
   if (periodo === 'total') return 'Todo el historial'
   const hoy = new Date()
+  if (periodo === 'hoy') return `Hoy, ${hoy.toLocaleDateString('es-PY', { day:'numeric', month:'long', year:'numeric' })}`
   const mes = (d) => d.toLocaleDateString('es-PY', { month:'long' })
   if (periodo === 'mes') return `${mes(hoy)} ${hoy.getFullYear()}`
   const inicio = new Date(hoy.getFullYear(), hoy.getMonth() - 2, 1)
@@ -78,7 +79,6 @@ export default function Costos({ campoActivo, isGuest = false }) {
   const [campoSel, setCampoSel] = useState(null)
   const [bloques, setBloques] = useState([])
   const [jornales, setJornales] = useState(0)
-  const [consumos, setConsumos] = useState([])
   const [costosManuales, setCostosManuales] = useState([])
   const [comprasInsumos, setComprasInsumos] = useState([])
   const [cargando, setCargando] = useState(true)
@@ -152,30 +152,31 @@ export default function Costos({ campoActivo, isGuest = false }) {
     const id = ++pedido.current
     const campoId = campoSel.id
     const desde = desdePeriodo(periodo)
+    const soloHoy = periodo === 'hoy'
     setCargando(true)
-    // Insumos consumidos en fumigaciones y fertilizaciones, con el producto y el bloque para el libro.
-    let { data: consumosData, error: consumosError } = await supabase.from('consumos_valorizados')
-      .select('id, fecha, costo_total, anulado, origen_tipo, bloque_id, bloques(campo_id, codigo), productos(nombre)').gte('fecha', desde)
-    if (consumosError) ({ data: consumosData } = await supabase.from('consumos_valorizados').select('fecha, costo_total, anulado, bloques(campo_id)').gte('fecha', desde))
     let totalJornales = 0
     if (!isGuest) {
       // La función devuelve solo la suma de jornales por campo, sin lo que cobra cada persona (la tabla
       // asistencia es solo para administradores). Si la función aún no existe en la base, se lee la tabla.
-      const { data: jornalesData, error: jornalesError } = await supabase.rpc('jornales_por_campo', { p_desde: desde })
-      if (!jornalesError) {
-        totalJornales = Number(jornalesData?.find(j => j.campo_id === campoId)?.total) || 0
-      } else {
-        const { data: asist } = await supabase.from('asistencia').select('monto, operarios(campo_id)').gte('fecha', desde)
+      if (soloHoy) {
+        const { data: asist } = await supabase.from('asistencia').select('monto, operarios(campo_id)').eq('fecha', desde)
         asist?.forEach(a => { if (a.operarios?.campo_id === campoId) totalJornales += Number(a.monto) || 0 })
+      } else {
+        const { data: jornalesData, error: jornalesError } = await supabase.rpc('jornales_por_campo', { p_desde: desde })
+        if (!jornalesError) totalJornales = Number(jornalesData?.find(j => j.campo_id === campoId)?.total) || 0
+        else {
+          const { data: asist } = await supabase.from('asistencia').select('monto, operarios(campo_id)').gte('fecha', desde)
+          asist?.forEach(a => { if (a.operarios?.campo_id === campoId) totalJornales += Number(a.monto) || 0 })
+        }
       }
     }
-    const { data: manuales } = await supabase.from('costos')
-      .select('*, bloques(codigo), plantaciones(id, cultivos(nombre))').eq('campo_id', campoId).eq('anulada', false).gte('fecha', desde).order('fecha', { ascending: false })
-    // Las compras de inventario se guardan sin campo (el stock es de toda la empresa), por eso no entran en el filtro por campo de arriba.
-    const { data: compras } = await supabase.from('costos')
-      .select('id, fecha, monto, descripcion').eq('origen_tipo', 'compra_inventario').eq('anulada', false).gte('fecha', desde).order('fecha', { ascending: false })
+    let manualesQuery = supabase.from('costos').select('*, bloques(codigo), plantaciones(id, cultivos(nombre))').eq('campo_id', campoId).eq('anulada', false).gte('fecha', desde)
+    if (soloHoy) manualesQuery = manualesQuery.lte('fecha', desde)
+    const { data: manuales } = await manualesQuery.order('fecha', { ascending: false })
+    let comprasQuery = supabase.from('inventario_compras').select('id, fecha, precio_total, notas, productos(nombre)').eq('anulada', false).gte('fecha', desde)
+    if (soloHoy) comprasQuery = comprasQuery.lte('fecha', desde)
+    const { data: compras } = await comprasQuery.order('fecha', { ascending: false })
     if (id !== pedido.current) return // llegó una respuesta vieja (se cambió de campo o de período en el medio)
-    setConsumos((consumosData || []).filter(c => !c.anulado && c.bloques?.campo_id === campoId))
     setJornales(totalJornales)
     setCostosManuales(manuales || [])
     setComprasInsumos(compras || [])
@@ -222,7 +223,7 @@ export default function Costos({ campoActivo, isGuest = false }) {
     setForm(f => ({ ...f, bloque_id: id, plantacion_id: bloque?.plantaciones?.find(p => p.activa)?.id || '' }))
   }
 
-  // Libro: costos cargados a mano + insumos consumidos, del más nuevo al más viejo.
+  // Libro: costos manuales + compras. El consumo posterior solo mueve stock.
   const libro = useMemo(() => {
     const manuales = costosManuales.map(c => {
       const tipo = TIPOS_COSTO.find(t => t.key === c.tipo)
@@ -232,12 +233,13 @@ export default function Costos({ campoActivo, isGuest = false }) {
         rubro: rubroDeTipo(c.tipo), bloqueId: c.bloque_id || '', bloque: c.bloques?.codigo || '', monto: Number(c.monto) || 0, costo: c,
       }
     })
-    const automaticos = consumos.map((c, i) => ({
-      id: `c-${c.id || i}`, fecha: c.fecha, concepto: c.productos?.nombre || 'Insumo consumido', detalle: detalleDeConsumo(c.origen_tipo),
-      rubro: rubroDeConsumo(c.origen_tipo), bloqueId: c.bloque_id || '', bloque: c.bloques?.codigo || '', monto: Number(c.costo_total) || 0, auto: true,
+    const compras = comprasInsumos.map(c => ({
+      id: `i-${c.id}`, fecha: c.fecha, concepto: c.productos?.nombre || 'Compra de insumo',
+      detalle: `Compra de inventario · ${proveedorDeNotas(c.notas)}`,
+      rubro: 'insumos', bloqueId: '', bloque: '', monto: Number(c.precio_total) || 0, compra: true,
     }))
-    return [...manuales, ...automaticos].sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
-  }, [costosManuales, consumos])
+    return [...manuales, ...compras].sort((a, b) => String(b.fecha || '').localeCompare(String(a.fecha || '')))
+  }, [costosManuales, comprasInsumos])
 
   const bloqueSel = bloques.find(b => b.id === bloqueFiltro) || null
   const filas = useMemo(() => (bloqueFiltro ? libro.filter(f => f.bloqueId === bloqueFiltro) : libro), [libro, bloqueFiltro])
@@ -260,15 +262,13 @@ export default function Costos({ campoActivo, isGuest = false }) {
   const plantas = bloqueSel ? plantasDe(bloqueSel) : bloques.reduce((s, b) => s + plantasDe(b), 0)
   const porPlanta = plantas > 0 ? total / plantas : 0
   const porBloque = bloques.length ? total / bloques.length : 0
-  const totalCompras = comprasInsumos.reduce((s, c) => s + Number(c.monto), 0)
-
   const libroFiltrado = useMemo(() => {
     const q = normalizar(busqueda.trim())
     if (!q) return filas
     return filas.filter(f => normalizar(`${f.concepto} ${f.detalle} ${rubro(f.rubro).label} ${f.bloque} ${fmtGs(f.monto)} ${f.fecha}`).includes(q))
   }, [filas, busqueda])
   const libroVisible = libroFiltrado.slice(0, visibles)
-  const puedeTocar = (f) => !f.auto && !isGuest && (can.edit || can.delete)
+  const puedeTocar = (f) => !f.compra && !isGuest && (can.edit || can.delete)
 
   const exportarCostos = () => {
     const rows = libroFiltrado.map(f => ({
@@ -277,7 +277,7 @@ export default function Costos({ campoActivo, isGuest = false }) {
       Detalle: f.detalle,
       Rubro: rubro(f.rubro).label,
       Bloque: f.bloque,
-      Origen: f.auto ? 'Automático' : 'Manual',
+      Origen: f.compra ? 'Compra de inventario' : 'Manual',
       Monto: f.monto,
     }))
     descargarCsv('costos', ['Fecha', 'Concepto', 'Detalle', 'Rubro', 'Bloque', 'Origen', 'Monto'], rows)
@@ -306,7 +306,7 @@ export default function Costos({ campoActivo, isGuest = false }) {
       {error && <div className="ag-feedback ag-feedback-error" role="alert">{error}</div>}
 
       <div className="cost-filters" role="search">
-        <div className="cost-segmented" role="radiogroup" aria-label="Período" style={{ '--i': Math.max(0, PERIODOS.findIndex(([k]) => k === periodo)) }}>
+        <div className="cost-segmented" role="radiogroup" aria-label="Período" style={{ '--i': Math.max(0, PERIODOS.findIndex(([k]) => k === periodo)), '--periodos': PERIODOS.length }}>
           {PERIODOS.map(([k, v]) => (
             <button type="button" key={k} role="radio" aria-checked={periodo === k} className={periodo === k ? 'is-active' : ''} onClick={() => setPeriodo(k)}>{v}</button>
           ))}
@@ -337,9 +337,14 @@ export default function Costos({ campoActivo, isGuest = false }) {
         </div>
       </div>
 
+      <aside className="cost-accounting-note" aria-label="Cómo se calculan los costos">
+        <i className="ti ti-info-circle" aria-hidden="true" />
+        <div><strong>La compra se cuenta una sola vez</strong><span>Las compras registradas en Inventario aparecen acá como costo. Usar esos productos descuenta stock, pero no vuelve a sumar dinero.</span></div>
+      </aside>
+
       <section className={`cost-bento${cargando ? ' is-loading' : ''}`} aria-label="Resumen de costos" aria-busy={cargando || undefined}>
         <article className="cost-kpi cost-kpi--hero">
-          <span className="cost-kpi__label">Costo total acumulado</span>
+          <span className="cost-kpi__label">Costo total registrado</span>
           <strong className="cost-kpi__value"><Monto valor={total} /></strong>
           <span className="cost-kpi__meta">
             <span className="cost-kpi__period">{textoPeriodo(periodo)}</span>
@@ -377,7 +382,7 @@ export default function Costos({ campoActivo, isGuest = false }) {
             <div>
               <span className="cost-kpi__label">Registros</span>
               <strong className="cost-kpi__value cost-kpi__value--md">{filas.length.toLocaleString('es-PY')}</strong>
-              <span className="cost-kpi__sub">{costosManuales.filter(c => !bloqueFiltro || c.bloque_id === bloqueFiltro).length.toLocaleString('es-PY')} manuales · {filas.filter(f => f.auto).length.toLocaleString('es-PY')} automáticos</span>
+              <span className="cost-kpi__sub">{costosManuales.filter(c => !bloqueFiltro || c.bloque_id === bloqueFiltro).length.toLocaleString('es-PY')} manuales · {filas.filter(f => f.compra).length.toLocaleString('es-PY')} compras</span>
             </div>
             <div>
               <span className="cost-kpi__label">Promedio por gasto</span>
@@ -413,7 +418,7 @@ export default function Costos({ campoActivo, isGuest = false }) {
 
       <section className="cost-card cost-ledger" aria-labelledby="cost-libro-titulo">
         <header className="cost-card__head">
-          <h2 id="cost-libro-titulo">Libro de costos</h2>
+          <div className="cost-card__title-group"><h2 id="cost-libro-titulo">Libro de costos</h2><span className="cost-card__hint">Compras de inventario y costos manuales que integran el total</span></div>
           <span className="cost-card__meta"><b>{libroFiltrado.length.toLocaleString('es-PY')}</b> {libroFiltrado.length === 1 ? 'registro' : 'registros'}</span>
         </header>
 
@@ -421,7 +426,7 @@ export default function Costos({ campoActivo, isGuest = false }) {
           <div className="cost-empty">
             <span className="cost-empty__icon" aria-hidden="true"><i className={`ti ${busqueda ? 'ti-search-off' : 'ti-receipt-off'}`} /></span>
             <strong>{busqueda ? 'Nada coincide con la búsqueda' : cargando ? 'Cargando costos…' : 'Sin costos en este período'}</strong>
-            <p>{busqueda ? `No hay costos con «${busqueda}». Probá con otra palabra o cambiá el período.` : 'Los insumos usados en fumigaciones y fertilizaciones aparecen solos; el resto se carga con «Registrar costo».'}</p>
+            <p>{busqueda ? `No hay costos con «${busqueda}». Probá con otra palabra o cambiá el período.` : 'Las compras hechas desde Inventario aparecen acá automáticamente; los demás gastos se cargan con «Registrar costo».'}</p>
             {!busqueda && !cargando && !isGuest && can.create && <button type="button" className="ag-primary cost-primary" onClick={abrirNuevo}><i className="ti ti-plus" aria-hidden="true" />Registrar costo</button>}
           </div>
         ) : <>
@@ -438,7 +443,7 @@ export default function Costos({ campoActivo, isGuest = false }) {
                     <td><span className="cost-badge" data-rubro={f.rubro}>{rubro(f.rubro).label}</span></td>
                     <td>{f.bloque ? <span className="cost-chip">{f.bloque}</span> : <span className="cost-muted">Campo</span>}</td>
                     <td className="is-num cost-amount">Gs. {fmtGs(f.monto)}</td>
-                    <td className="is-actions">{puedeTocar(f) ? acciones(f) : f.auto ? <span className="cost-auto" title="Viene de fumigaciones o fertilizaciones"><i className="ti ti-bolt" aria-hidden="true" />Auto</span> : null}</td>
+                    <td className="is-actions">{puedeTocar(f) ? acciones(f) : f.compra ? <span className="cost-auto" title="Registrada desde Inventario"><i className="ti ti-shopping-cart" aria-hidden="true" />Compra</span> : null}</td>
                   </tr>
                 ))}
               </tbody>
@@ -456,7 +461,7 @@ export default function Costos({ campoActivo, isGuest = false }) {
                   <span className="cost-date">{fmtFecha(f.fecha)}</span>
                   <span className="cost-badge" data-rubro={f.rubro}>{rubro(f.rubro).label}</span>
                   {f.bloque && <span className="cost-chip">{f.bloque}</span>}
-                  {puedeTocar(f) ? acciones(f) : f.auto ? <span className="cost-auto"><i className="ti ti-bolt" aria-hidden="true" />Auto</span> : null}
+                  {puedeTocar(f) ? acciones(f) : f.compra ? <span className="cost-auto"><i className="ti ti-shopping-cart" aria-hidden="true" />Compra</span> : null}
                 </div>
               </li>
             ))}
@@ -470,25 +475,6 @@ export default function Costos({ campoActivo, isGuest = false }) {
           {jornalesVisibles > 0 && <p className="cost-footnote"><i className="ti ti-users" aria-hidden="true" />Los jornales (Gs. <b>{fmtGs(jornalesVisibles)}</b>) salen de Asistencia y se suman al total sin listarse uno por uno.</p>}
         </>}
       </section>
-
-      {comprasInsumos.length > 0 && (
-        <section className="cost-card cost-buys" aria-labelledby="cost-compras-titulo">
-          <header className="cost-card__head">
-            <h2 id="cost-compras-titulo">Compras de insumos</h2>
-            <span className="cost-card__meta">Gs. <b>{fmtGs(totalCompras)}</b></span>
-          </header>
-          <p className="cost-buys__note">Compras de toda la empresa: el inventario no se divide por campo. Es dinero que salió, pero no suma al total de arriba porque el insumo ya entra cuando se consume. Para anular una compra, hacerlo desde Inventario.</p>
-          <ul className="cost-buys__list">
-            {comprasInsumos.map(c => (
-              <li key={c.id}>
-                <span className="cost-date">{fmtFecha(c.fecha)}</span>
-                <span className="cost-buys__name">{c.descripcion || 'Compra de insumos'}</span>
-                <span className="cost-amount">Gs. {fmtGs(c.monto)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       <NotasPanel modulo="costos" titulo="Bloc de notas de costos" />
 
