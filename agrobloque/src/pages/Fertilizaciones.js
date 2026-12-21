@@ -6,7 +6,7 @@ import { supabase } from '../lib/supabase'
 import { registrarAuditoria } from '../lib/audit'
 import { useCan } from '../lib/RoleContext'
 import { ajustarStockSeguro, textoFaltantes } from '../lib/inventory'
-import { esProductoFertilizacion, incluirSeleccionados } from '../lib/productCategories'
+import { esProductoFertilizacion } from '../lib/productCategories'
 import { useNavigate } from 'react-router-dom'
 import { useAccionNueva } from '../lib/useAccionNueva'
 
@@ -95,33 +95,6 @@ const productosQueNoAlcanzan = (form, productos, bloques) => {
   return [...usados.values()].filter(({ prod, usado }) => usado > Number(prod.stock_actual || 0) + 1e-9)
 }
 
-function useViewportWidth() {
-  const [width, setWidth] = useState(typeof window === 'undefined' ? 1200 : window.innerWidth)
-  useEffect(() => {
-    const onResize = () => setWidth(window.innerWidth)
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
-  return width
-}
-
-const btnNegro = {
-  border: 'none',
-  background: '#1f1f1f',
-  color: '#fff',
-  borderRadius:'var(--ag-radius)',
-  padding: '11px 14px',
-  fontWeight: 700,
-  cursor: 'pointer',
-}
-
-const card = {
-  background: '#fff',
-  border: "1px solid #e2e9e5",
-  borderRadius:'var(--ag-radius)',
-  boxShadow: 'none',
-}
-
 const productoTexto = (producto) => {
   const nombre = producto?.nombre || 'Producto'
   const cantidad = producto?.cantidad ? `${producto.cantidad} ${producto.unidad || ''}`.trim() : ''
@@ -140,10 +113,76 @@ const resumenSoluciones = (soluciones = []) => soluciones
   .filter(Boolean)
   .join(' | ')
 
+const productoVacio = () => ({ nombre:'', cantidad:'', unidad:'kg', modo:'por_tanque' })
+const esFilaDeProducto = (p) => Boolean(p.producto_id || p.nombre || p.cantidad || p.libre)
+
+// Lo guardado en una aplicación, tal como lo pide el formulario (en dosis por planta se vuelve a mostrar la dosis, no el total).
+const solucionesParaFormulario = (soluciones = []) => soluciones.map(sol => ({
+  ...sol,
+  productos:(sol.productos || []).map(p => ({
+    ...p,
+    cantidad:p.modo === 'por_planta' && p.dosis_por_planta ? String(p.dosis_por_planta) : String(p.cantidad || ''),
+    unidad:p.modo === 'por_planta' ? (p.unidad_dosis || p.unidad || 'g') : (p.unidad || 'kg'),
+  })),
+}))
+
+// Las últimas mezclas distintas que se aplicaron, para cargarlas de nuevo con un toque. Se omiten las anuladas, las suspendidas
+// y las que usan un producto que ya no está en el inventario.
+const mezclasRecientes = (grupos, productos, maximo = 3) => {
+  const enInventario = new Set(productos.map(p => p.id))
+  const vistas = new Set()
+  const lista = []
+  for (const grupo of grupos) {
+    if (lista.length === maximo) break
+    if (grupo.anulada || grupo.estado === 'suspendida') continue
+    const soluciones = solucionesParaFormulario(grupo.soluciones)
+    const usados = soluciones.flatMap(sol => sol.productos).filter(p => p.producto_id || p.nombre)
+    if (!usados.length || usados.some(p => p.producto_id && !enInventario.has(p.producto_id))) continue
+    const litros = Number(grupo.tanque_litros) || 200
+    const tanques = Number(grupo.tanques_cantidad) || 1
+    const firma = `${usados.map(p => `${p.producto_id || p.nombre.toLowerCase()}:${p.cantidad}:${p.unidad}:${p.modo || 'por_tanque'}`).sort().join('|')}@${litros}x${tanques}`
+    if (vistas.has(firma)) continue
+    vistas.add(firma)
+    lista.push({
+      key:grupo.key, fecha:grupo.fecha, litros, tanques, soluciones,
+      productos:usados.map(p => ({ nombre:p.nombre, dosis:`${fmtNum(p.cantidad)} ${p.unidad}${p.modo === 'por_planta' ? '/planta' : ''}` })),
+      bloqueIds:grupo.items.map(i => i.bloque_id),
+      codigos:grupo.items.map(i => i.bloques?.codigo).filter(Boolean),
+    })
+  }
+  return lista
+}
+
+// Productos como botones: primero los que más se usan; el buscador encuentra el resto o permite anotar uno sin inventario.
+function SelectorProductos({ opciones, elegidos, uso, onElegir, onLibre }) {
+  const [busqueda, setBusqueda] = useState('')
+  const [todos, setTodos] = useState(false)
+  const termino = busqueda.trim().toLowerCase()
+  const disponibles = opciones
+    .filter(p => !elegidos.has(p.id))
+    .sort((a, b) => (uso.get(b.id) || 0) - (uso.get(a.id) || 0) || a.nombre.localeCompare(b.nombre))
+  const coinciden = termino ? disponibles.filter(p => p.nombre.toLowerCase().includes(termino)) : disponibles
+  const visibles = termino || todos ? coinciden : coinciden.slice(0, 6)
+  const existe = opciones.some(p => p.nombre.toLowerCase() === termino)
+  const elegir = (accion) => { accion(); setBusqueda('') }
+  return (
+    <div className="fert-picker">
+      <label className="apple-search"><i className="ti ti-search" aria-hidden="true" /><span className="ag-sr-only">Buscar producto</span><input className="apple-bare" value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar producto" enterKeyHint="search" /></label>
+      <div className="fert-picker__lista" role="group" aria-label="Productos para agregar">
+        {visibles.map(p => <button type="button" key={p.id} className="apple-chip fert-picker__chip" onClick={() => elegir(() => onElegir(p))}><i className="ti ti-plus" aria-hidden="true" /><span>{p.nombre}</span><small>{fmtNum(p.stock_actual)} {p.unidad || ''}</small></button>)}
+        {!termino && !todos && coinciden.length > visibles.length && <button type="button" className="apple-chip apple-chip--action" onClick={() => setTodos(true)}>Ver todos ({coinciden.length})</button>}
+        {termino && !existe && <button type="button" className="apple-chip apple-chip--action" onClick={() => elegir(() => onLibre(busqueda.trim()))}><i className="ti ti-pencil-plus" aria-hidden="true" />Anotar «{busqueda.trim()}» sin inventario</button>}
+      </div>
+    </div>
+  )
+}
+
 // Cuerpo del formulario: se monta solo mientras la ventana está abierta, así que su estado (modo avanzado) empieza limpio cada vez.
-function CuerpoFertilizacion({ bloques, productos, form, setForm }) {
+function CuerpoFertilizacion({ bloques, productos, uso, form, setForm }) {
   const esSemana = form.tipo === 'plan' || form.es_semanal
-  const [avanzado, setAvanzado] = useState(esSemana || Boolean(form.plan_id || form.edit_grupo || form.edit_plan_id))
+  const [avanzado, setAvanzado] = useState(() => esSemana || Boolean(form.plan_id || form.edit_grupo || form.edit_plan_id) || form.soluciones.length > 1 || form.soluciones.some(sol => sol.productos.some(p => p.modo === 'por_planta')))
+  const [recien, setRecien] = useState('')
+  const [abierto, setAbierto] = useState(-1)
   const seleccionados = form.bloques_ids || []
   // El selector de modo solo aparece al crear: al corregir una aplicación, aplicar un plan o editarlo el modo ya está definido.
   const puedeElegirModo = !(form.edit_grupo || form.plan_id || form.edit_plan_id || form.edit_plan_ids?.length || form.es_semanal)
@@ -170,7 +209,7 @@ function CuerpoFertilizacion({ bloques, productos, form, setForm }) {
     const letras = ['A', 'B', 'C', 'D', 'E', 'F']
     const usadas = form.soluciones.map(s => s.nombre)
     const nombre = letras.find(l => !usadas.includes(l)) || `S${form.soluciones.length + 1}`
-    setForm(f => ({ ...f, soluciones: [...f.soluciones, { nombre, productos: [{ nombre: '', cantidad: '', unidad: 'kg', modo: 'por_tanque' }] }] }))
+    setForm(f => ({ ...f, soluciones: [...f.soluciones, { nombre, productos: [productoVacio()] }] }))
   }
 
   const actualizarSolucion = (si, campo, valor) => {
@@ -185,10 +224,12 @@ function CuerpoFertilizacion({ bloques, productos, form, setForm }) {
     setForm(f => ({ ...f, soluciones: f.soluciones.filter((_, i) => i !== si) }))
   }
 
-  const agregarProducto = (si) => {
+  const agregarProducto = (si, datos) => {
+    const actuales = form.soluciones[si].productos.filter(esFilaDeProducto)
+    setRecien(`${si}-${actuales.length}`)
     setForm(f => {
       const soluciones = [...f.soluciones]
-      soluciones[si] = { ...soluciones[si], productos: [...soluciones[si].productos, { nombre: '', cantidad: '', unidad: 'kg', modo: 'por_tanque' }] }
+      soluciones[si] = { ...soluciones[si], productos: [...soluciones[si].productos.filter(esFilaDeProducto), { ...productoVacio(), ...datos }] }
       return { ...f, soluciones }
     })
   }
@@ -218,9 +259,11 @@ function CuerpoFertilizacion({ bloques, productos, form, setForm }) {
   }
 
   const eliminarProducto = (si, pi) => {
+    setRecien('')
     setForm(f => {
       const soluciones = [...f.soluciones]
-      soluciones[si] = { ...soluciones[si], productos: soluciones[si].productos.filter((_, i) => i !== pi) }
+      const quedan = soluciones[si].productos.filter((_, i) => i !== pi)
+      soluciones[si] = { ...soluciones[si], productos: quedan.length ? quedan : [productoVacio()] }
       return { ...f, soluciones }
     })
   }
@@ -228,17 +271,33 @@ function CuerpoFertilizacion({ bloques, productos, form, setForm }) {
   const fertilizantes = productos.filter(esProductoFertilizacion)
   const plantasTotales = seleccionados.reduce((total, id) => total + plantasDelBloque(bloques.find(b => b.id === id)), 0)
   const volumenTotal = Number(form.tanque_litros || 0) * Number(form.tanques_cantidad || 0)
+  const tanques = Math.max(1, Number(form.tanques_cantidad) || 1)
+  const sumarTanques = (paso) => setForm(f => ({ ...f, tanques_cantidad:String(Math.max(1, (Number(f.tanques_cantidad) || 1) + paso)) }))
+  const descuentaStock = !esSemana && form.estado !== 'suspendida' && !form.edit_grupo
+  const previos = form.bloques_previos || []
+  const codigosPrevios = previos.map(id => bloques.find(b => b.id === id)?.codigo).filter(Boolean).join(', ')
+  const previosMarcados = previos.length === seleccionados.length && previos.every(id => seleccionados.includes(id))
+
+  // Cuánto se usa en total de un producto y cuánto queda en el depósito, mientras se escribe la cantidad.
+  const infoProducto = (p) => {
+    const prod = productos.find(x => x.id === p.producto_id)
+    const porPlanta = p.modo === 'por_planta'
+    const cantidad = Number(p.cantidad || 0)
+    if (!cantidad) return prod ? <>Hay <b>{fmtNum(prod.stock_actual)} {prod.unidad || ''}</b> en el depósito.</> : 'Sin inventario: no descuenta stock.'
+    if (porPlanta && !plantasTotales) return 'Elegí los bloques para calcular el total.'
+    const total = cantidad * (porPlanta ? plantasTotales : tanques)
+    const detalle = <>En total <b>{fmtNum(total)} {p.unidad}</b> {porPlanta ? <>para <b>{fmtNum(plantasTotales)}</b> plantas</> : <>({fmtNum(tanques)} {tanques === 1 ? 'tanque' : 'tanques'})</>}</>
+    if (!prod) return <>{detalle} · sin inventario</>
+    const enStock = convertirAStock(total, p.unidad || prod.unidad, prod.unidad)
+    if (enStock === null) return <span className="fert-item__aviso">La unidad no coincide con el inventario ({prod.unidad}).</span>
+    const quedan = Number(prod.stock_actual || 0) - enStock
+    if (!descuentaStock) return <>{detalle} · en depósito <b>{fmtNum(prod.stock_actual)} {prod.unidad || ''}</b></>
+    if (quedan < 0) return <>{detalle} · <span className="fert-item__aviso">no alcanza</span></>
+    return <>{detalle} · quedan <b>{fmtNum(quedan)} {prod.unidad || ''}</b></>
+  }
+
   const camposPreparacion = (
     <>
-      <ModalGrid>
-        <ModalField label="Litros por tanque">
-          <input className="apple-control apple-control--num" type="text" inputMode="numeric" pattern="[0-9]*" enterKeyHint="next" value={form.tanque_litros || ''} onWheel={e => e.currentTarget.blur()} onChange={e => setForm(f => ({ ...f, tanque_litros:e.target.value.replace(/[^0-9]/g, '') }))} placeholder="Ej: 200" />
-        </ModalField>
-        <ModalField label="Cantidad de tanques">
-          <input className="apple-control apple-control--num" type="text" inputMode="numeric" pattern="[0-9]*" enterKeyHint="next" value={form.tanques_cantidad || ''} onWheel={e => e.currentTarget.blur()} onChange={e => setForm(f => ({ ...f, tanques_cantidad:e.target.value.replace(/[^0-9]/g, '') }))} placeholder="Ej: 1" />
-        </ModalField>
-      </ModalGrid>
-      {volumenTotal > 0 && <p className="apple-note">Volumen total: <b>{fmtNum(volumenTotal)} L</b></p>}
       <ModalField label="Etapa fenológica">
         <input className="apple-control" value={form.etapa_fenologica || ''} onChange={e => setForm(f => ({ ...f, etapa_fenologica:e.target.value }))} placeholder="Ej: trasplante, crecimiento, floración o cosecha" />
       </ModalField>
@@ -251,17 +310,9 @@ function CuerpoFertilizacion({ bloques, productos, form, setForm }) {
   return (
     <>
       {puedeElegirModo && (
-        <div className="apple-modes" role="radiogroup" aria-label="¿Qué querés hacer?">
-          <button type="button" role="radio" aria-checked={!esSemana} className="apple-mode apple-mode--done" onClick={() => cambiarModo('aplicacion')}>
-            <span className="apple-mode__icon" aria-hidden="true"><i className="ti ti-droplet-filled" /></span>
-            <span className="apple-mode__text"><strong>Registrar aplicación realizada</strong><small>Ya se aplicó en el campo. Descuenta stock y suma al historial del bloque.</small></span>
-            <i className="ti ti-circle-check-filled apple-mode__check" aria-hidden="true" />
-          </button>
-          <button type="button" role="radio" aria-checked={esSemana} className="apple-mode apple-mode--plan" onClick={() => cambiarModo('plan')}>
-            <span className="apple-mode__icon" aria-hidden="true"><i className="ti ti-calendar-event" /></span>
-            <span className="apple-mode__text"><strong>Preparar plan semanal</strong><small>Programar para más adelante. Se guarda como pendiente y avisa en Agenda.</small></span>
-            <i className="ti ti-circle-check-filled apple-mode__check" aria-hidden="true" />
-          </button>
+        <div className="fert-seg" role="radiogroup" aria-label="¿Qué querés hacer?">
+          <button type="button" role="radio" aria-checked={!esSemana} onClick={() => cambiarModo('aplicacion')}><i className="ti ti-droplet-filled" aria-hidden="true" />Ya se aplicó</button>
+          <button type="button" role="radio" aria-checked={esSemana} onClick={() => cambiarModo('plan')}><i className="ti ti-calendar-event" aria-hidden="true" />Programar semana</button>
         </div>
       )}
 
@@ -291,6 +342,9 @@ function CuerpoFertilizacion({ bloques, productos, form, setForm }) {
             <span><strong>Recordarme en la Agenda</strong><small>Crea una tarea pendiente por cada día programado. El inventario se descuenta al marcar el plan como aplicado.</small></span>
           </label>
         )}
+        {codigosPrevios && !previosMarcados && (
+          <button type="button" className="apple-chip fert-previos" onClick={() => setForm(f => ({ ...f, bloques_ids:previos }))}><i className="ti ti-repeat" aria-hidden="true" />Los de la última vez: {codigosPrevios}</button>
+        )}
         <BlockChips
           bloques={bloques}
           seleccionados={seleccionados}
@@ -303,44 +357,69 @@ function CuerpoFertilizacion({ bloques, productos, form, setForm }) {
         <small className="apple-field__hint">{esSemana ? 'Al guardar, la semana queda registrada en el historial de cada bloque.' : 'Se guarda un registro por bloque.'}</small>
       </ModalSection>
 
-      <ModalSection title="Productos aplicados" icon="ti-flask" aside={avanzado ? <span className="apple-field__hint">Cantidades por tanque, salvo dosis por planta</span> : null}>
-        <div className="apple-rows">
-          {form.soluciones.map((sol, si) => (
-            <div className={`apple-solution${avanzado ? ' apple-solution--card' : ''}`} key={si}>
-              {avanzado && (
-                <div className="apple-solution__head">
-                  <input className="apple-control" aria-label="Nombre de la solución" value={sol.nombre} onChange={e => actualizarSolucion(si, 'nombre', e.target.value)} placeholder="Solución A" />
-                  {form.soluciones.length > 1 && <button type="button" className="apple-row__remove" aria-label={`Eliminar la solución ${sol.nombre || si + 1}`} onClick={() => eliminarSolucion(si)}><i className="ti ti-trash" aria-hidden="true" /></button>}
-                </div>
-              )}
-              {sol.productos.map((p, pi) => (
-                <div className={`apple-row${avanzado ? ' apple-row--modo' : ''}`} key={pi}>
-                  <div className="apple-row__name">
-                    <select className="apple-control" aria-label={`Producto ${pi + 1}`} value={p.producto_id || ''} onChange={e => actualizarProducto(si, pi, 'producto_id', e.target.value)}>
-                      <option value="">Sin inventario (escribir)…</option>
-                      {incluirSeleccionados(productos, esProductoFertilizacion, [p.producto_id]).map(prod => <option key={prod.id} value={prod.id}>{prod.nombre} · stock {fmtNum(prod.stock_actual)} {prod.unidad || ''}</option>)}
-                    </select>
-                    {!p.producto_id && <input className="apple-control" aria-label="Nombre del producto" value={p.nombre || ''} onChange={e => actualizarProducto(si, pi, 'nombre', e.target.value)} placeholder="Nombre del producto" />}
-                  </div>
-                  {avanzado && (
-                    <select className="apple-control apple-row__modo" aria-label="Forma de dosis" value={p.modo || 'por_tanque'} onChange={e => actualizarProducto(si, pi, 'modo', e.target.value)}>
-                      <option value="por_tanque">Por tanque</option>
-                      <option value="por_planta">Por planta</option>
-                    </select>
-                  )}
-                  <input className="apple-control apple-control--num" aria-label={p.modo === 'por_planta' ? 'Dosis por planta' : 'Cantidad'} value={p.cantidad} onWheel={e => e.currentTarget.blur()} onChange={e => actualizarProducto(si, pi, 'cantidad', e.target.value.replace(/[^0-9.,]/g, '').replace(',', '.'))} placeholder={p.modo === 'por_planta' ? 'Dosis/planta' : 'Cantidad'} type="text" inputMode="decimal" enterKeyHint="next" />
-                  <select className="apple-control" aria-label="Unidad" value={p.unidad || 'kg'} onChange={e => actualizarProducto(si, pi, 'unidad', e.target.value)}>
-                    {UNIDADES.map(u => <option key={u} value={u}>{u}</option>)}
-                  </select>
-                  <button type="button" className="apple-row__remove" aria-label={`Quitar producto ${pi + 1}`} onClick={() => eliminarProducto(si, pi)} disabled={sol.productos.length === 1}><i className="ti ti-x" aria-hidden="true" /></button>
-                  {p.modo === 'por_planta' && <div className="apple-row__info">Total calculado: <b>{fmtNum(plantasTotales * Number(p.cantidad || 0))} {p.unidad || 'g'}</b> para <b>{fmtNum(plantasTotales)}</b> plantas.</div>}
-                </div>
-              ))}
-              <button type="button" className="apple-add" onClick={() => agregarProducto(si)}><i className="ti ti-plus" aria-hidden="true" />Agregar producto</button>
+      <ModalSection title="Productos aplicados" icon="ti-flask">
+        <div className="fert-tanques">
+          <div className="fert-tanques__campo">
+            <span>Tanques</span>
+            <div className="fert-stepper">
+              <button type="button" aria-label="Un tanque menos" onClick={() => sumarTanques(-1)} disabled={tanques <= 1}><i className="ti ti-minus" aria-hidden="true" /></button>
+              <input className="apple-control apple-control--num" aria-label="Cantidad de tanques" type="text" inputMode="numeric" pattern="[0-9]*" value={form.tanques_cantidad || ''} onChange={e => setForm(f => ({ ...f, tanques_cantidad:e.target.value.replace(/[^0-9]/g, '') }))} />
+              <button type="button" aria-label="Un tanque más" onClick={() => sumarTanques(1)}><i className="ti ti-plus" aria-hidden="true" /></button>
             </div>
-          ))}
+          </div>
+          <label className="fert-tanques__campo">
+            <span>Litros por tanque</span>
+            <input className="apple-control apple-control--num" type="text" inputMode="numeric" pattern="[0-9]*" value={form.tanque_litros || ''} onChange={e => setForm(f => ({ ...f, tanque_litros:e.target.value.replace(/[^0-9]/g, '') }))} placeholder="Ej: 200" />
+          </label>
+          <p className="fert-tanques__total">{volumenTotal > 0 && <><b>{fmtNum(volumenTotal)} L</b> en total. </>}Las cantidades son <b>por tanque</b>{avanzado ? ', salvo la dosis por planta' : ''}.</p>
         </div>
-        {fertilizantes.length === 0 && <p className="apple-note is-warn">No hay fertilizantes clasificados. Revisá la categoría del producto en Inventario o escribí el nombre.</p>}
+
+        <div className="apple-rows">
+          {form.soluciones.map((sol, si) => {
+            const filas = sol.productos.map((p, pi) => ({ p, pi })).filter(({ p }) => esFilaDeProducto(p))
+            const varias = form.soluciones.length > 1
+            const conSelector = !varias || !filas.length || abierto === si
+            return (
+              <div className={`apple-solution${avanzado ? ' apple-solution--card' : ''}`} key={si}>
+                {avanzado && (
+                  <div className="apple-solution__head">
+                    <input className="apple-control" aria-label="Nombre de la solución" value={sol.nombre} onChange={e => actualizarSolucion(si, 'nombre', e.target.value)} placeholder="Solución A" />
+                    {varias && <button type="button" className="apple-row__remove" aria-label={`Eliminar la solución ${sol.nombre || si + 1}`} onClick={() => eliminarSolucion(si)}><i className="ti ti-trash" aria-hidden="true" /></button>}
+                  </div>
+                )}
+                {filas.map(({ p, pi }, orden) => (
+                  <div className={`fert-item${avanzado ? ' fert-item--modo' : ''}`} key={`${pi}-${p.producto_id || 'libre'}`}>
+                    {p.producto_id
+                      ? <strong className="fert-item__nombre">{productos.find(x => x.id === p.producto_id)?.nombre || p.nombre || 'Producto'}</strong>
+                      : <input className="apple-control fert-item__nombre" aria-label="Nombre del producto" value={p.nombre || ''} onChange={e => actualizarProducto(si, pi, 'nombre', e.target.value)} placeholder="Nombre del producto" />}
+                    <button type="button" className="apple-row__remove fert-item__quitar" aria-label={`Quitar ${p.nombre || 'producto'}`} onClick={() => eliminarProducto(si, pi)}><i className="ti ti-x" aria-hidden="true" /></button>
+                    <input className="apple-control apple-control--num" autoFocus={recien === `${si}-${orden}`} aria-label={p.modo === 'por_planta' ? 'Dosis por planta' : 'Cantidad por tanque'} value={p.cantidad} onWheel={e => e.currentTarget.blur()} onChange={e => actualizarProducto(si, pi, 'cantidad', e.target.value.replace(/[^0-9.,]/g, '').replace(',', '.'))} placeholder={p.modo === 'por_planta' ? 'Dosis por planta' : 'Cantidad por tanque'} type="text" inputMode="decimal" enterKeyHint="done" />
+                    <select className="apple-control" aria-label="Unidad" value={p.unidad || 'kg'} onChange={e => actualizarProducto(si, pi, 'unidad', e.target.value)}>
+                      {UNIDADES.map(u => <option key={u} value={u}>{u}</option>)}
+                    </select>
+                    {avanzado && (
+                      <select className="apple-control fert-item__modo" aria-label="Forma de dosis" value={p.modo || 'por_tanque'} onChange={e => actualizarProducto(si, pi, 'modo', e.target.value)}>
+                        <option value="por_tanque">Por tanque</option>
+                        <option value="por_planta">Por planta</option>
+                      </select>
+                    )}
+                    <p className="fert-item__info">{infoProducto(p)}</p>
+                  </div>
+                ))}
+                {conSelector
+                  ? <SelectorProductos
+                      opciones={fertilizantes}
+                      elegidos={new Set(filas.map(({ p }) => p.producto_id).filter(Boolean))}
+                      uso={uso}
+                      onElegir={prod => agregarProducto(si, { producto_id:prod.id, nombre:prod.nombre, unidad:UNIDADES.includes(normalizarUnidad(prod.unidad)) ? normalizarUnidad(prod.unidad) : 'kg' })}
+                      onLibre={nombre => agregarProducto(si, { nombre, libre:true })}
+                    />
+                  : <button type="button" className="apple-add" onClick={() => setAbierto(si)}><i className="ti ti-plus" aria-hidden="true" />Agregar producto</button>}
+              </div>
+            )
+          })}
+        </div>
+        {fertilizantes.length === 0 && <p className="apple-note is-warn">No hay fertilizantes clasificados. Revisá la categoría del producto en Inventario o escribí el nombre en el buscador.</p>}
         {avanzado && <button type="button" className="apple-link" onClick={agregarSolucion}>+ Agregar otra solución (B, C…)</button>}
         {!esSemana && form.estado !== 'suspendida' && !form.edit_grupo && productosQueNoAlcanzan(form, productos, bloques).map(({ prod, usado }) => <div className="apple-row__alert" role="status" key={prod.id}><i className="ti ti-alert-triangle" aria-hidden="true" /><span>Falta producto: de {prod.nombre} hay {fmtNum(prod.stock_actual)} {prod.unidad || ''} y esta aplicación usa {fmtNum(usado)} {prod.unidad || ''}. Se guardará igual, el stock quedará en 0 y te avisaremos para registrar la compra pendiente.</span></div>)}
       </ModalSection>
@@ -348,13 +427,13 @@ function CuerpoFertilizacion({ bloques, productos, form, setForm }) {
       {esSemana ? (
         <ModalSection title="Preparación y detalles" icon="ti-adjustments-horizontal">{camposPreparacion}</ModalSection>
       ) : (
-        <ModalSection title="Opciones avanzadas" icon="ti-adjustments-horizontal" collapsible open={avanzado} onToggle={() => setAvanzado(v => !v)} badge={avanzado ? '' : 'tanques, dosis por planta, notas'}>{camposPreparacion}</ModalSection>
+        <ModalSection title="Más opciones" icon="ti-adjustments-horizontal" collapsible open={avanzado} onToggle={() => setAvanzado(v => !v)} badge={avanzado ? '' : 'dosis por planta, notas'}>{camposPreparacion}</ModalSection>
       )}
     </>
   )
 }
 
-function ModalFertilizacion({ open = true, bloques, productos, form, setForm, onClose, onSave, saving, error }) {
+function ModalFertilizacion({ open = true, bloques, productos, uso, form, setForm, onClose, onSave, saving, error }) {
   const esSemana = form.tipo === 'plan' || form.es_semanal
   const titulo = esSemana ? (form.edit_grupo || form.edit_plan_id ? 'Editar plan semanal' : 'Preparar plan semanal') : form.edit_grupo ? 'Corregir aplicación' : form.plan_id ? 'Registrar aplicación del plan' : 'Registrar aplicación realizada'
   const volumen = Number(form.tanque_litros || 0) * Number(form.tanques_cantidad || 0)
@@ -377,15 +456,13 @@ function ModalFertilizacion({ open = true, bloques, productos, form, setForm, on
         { n: nProductos, texto: 'productos', uno: 'producto' },
         { n: volumen > 0 ? fmtNum(volumen) : '', texto: 'L' },
       ]) || 'Elegí los bloques para empezar'}
-    >{() => <CuerpoFertilizacion bloques={bloques} productos={productos} form={form} setForm={setForm} />}</UnifiedFormModal>
+    >{() => <CuerpoFertilizacion bloques={bloques} productos={productos} uso={uso} form={form} setForm={setForm} />}</UnifiedFormModal>
   )
 }
 
 export default function Fertilizaciones({ campoActivo }) {
   const can = useCan('plan_nutricional')
   const navigate = useNavigate()
-  const width = useViewportWidth()
-  const isMobile = width < 1100
   const [bloques, setBloques] = useState([])
   const [productos, setProductos] = useState([])
   const [registros, setRegistros] = useState([])
@@ -413,7 +490,7 @@ export default function Fertilizaciones({ campoActivo }) {
     bloques_ids: [],
     notas: '',
     etapa_fenologica: '',
-    soluciones: [{ nombre:'A', productos:[{ nombre:'', cantidad:'', unidad:'kg', modo:'por_tanque' }] }],
+    soluciones: [{ nombre:'A', productos:[productoVacio()] }],
   })
 
   const cargarDatos = async () => {
@@ -499,9 +576,14 @@ export default function Fertilizaciones({ campoActivo }) {
   }, {}), [grupos])
   const fechasDeGrupos = useMemo(() => Object.keys(gruposPorFecha).sort((a, b) => b.localeCompare(a)), [gruposPorFecha])
 
-  const registrosActivos = useMemo(() => registros.filter(r => !r.anulada), [registros])
-  const totalBloquesAplicados = useMemo(() => new Set(registrosActivos.map(r => r.bloque_id)).size, [registrosActivos])
-  const ultimaFecha = registrosActivos[0]?.fecha
+  const mezclas = useMemo(() => mezclasRecientes(grupos, productos), [grupos, productos])
+  const usoProductos = useMemo(() => {
+    const uso = new Map()
+    registros.filter(r => !r.anulada).forEach(r => (r.soluciones || []).forEach(sol => (sol.productos || []).forEach(p => {
+      if (p.producto_id) uso.set(p.producto_id, (uso.get(p.producto_id) || 0) + 1)
+    })))
+    return uso
+  }, [registros])
   const planesVigentes = useMemo(() => {
     const recetas = new Map()
     planes.forEach(plan => {
@@ -535,30 +617,35 @@ export default function Fertilizaciones({ campoActivo }) {
       bloques_ids: bloques.length === 1 ? [bloques[0].id] : [],
       notas: '',
       etapa_fenologica: '',
-      soluciones: [{ nombre:'A', productos:[{ nombre:'', cantidad:'', unidad:'kg', modo:'por_tanque' }] }],
+      soluciones: [{ nombre:'A', productos:[productoVacio()] }],
     })
     setModal(true)
   }
   useAccionNueva(() => abrirModal('aplicacion'), { permitido: can.create, listo: !loading })
 
+  // Misma mezcla y mismos tanques, con fecha de hoy. Los bloques se eligen siempre a mano (o con «Los de la última vez»).
+  const usarMezcla = (mezcla) => {
+    abrirModal('aplicacion')
+    setForm(f => ({
+      ...f,
+      tanque_litros:String(mezcla.litros),
+      tanques_cantidad:String(mezcla.tanques),
+      soluciones:mezcla.soluciones,
+      bloques_previos:mezcla.bloqueIds.filter(id => bloques.some(b => b.id === id)),
+    }))
+  }
+
   const abrirEditarAplicacion = (grupo) => {
     const idsPlanes = [...new Set(grupo.items.map(item => item.plan_id).filter(Boolean))]
     const planVinculado = planes.find(plan => idsPlanes.includes(plan.id))
-    const soluciones = (grupo.soluciones || []).map(sol => ({
-      ...sol,
-      productos:(sol.productos || []).map(p => ({
-        ...p,
-        cantidad:p.modo === 'por_planta' && p.dosis_por_planta ? String(p.dosis_por_planta) : String(p.cantidad || ''),
-        unidad:p.modo === 'por_planta' ? (p.unidad_dosis || p.unidad || 'g') : (p.unidad || 'kg'),
-      })),
-    }))
+    const soluciones = solucionesParaFormulario(grupo.soluciones)
     setForm({
       tipo:'aplicacion', es_semanal:idsPlanes.length > 0, edit_plan_ids:idsPlanes, edit_ids:grupo.items.map(i => i.id), edit_grupo:grupo,
       plan_id:grupo.items[0]?.plan_id || '', estado:grupo.estado || 'completa', fecha:grupo.fecha || hoy(),
       fecha_fin:finSemanaRegistro(grupo.items[0]) || planVinculado?.fecha_fin || sumarDias(grupo.fecha || hoy(), 6), nombre_plan:planVinculado?.nombre || '', frecuencia:'semanal', dia_semana:'1',
       tanque_litros:String(grupo.tanque_litros || 200), tanques_cantidad:String(grupo.tanques_cantidad || 1),
       bloques_ids:grupo.items.map(i => i.bloque_id), notas:notasVisibles(grupo.notas || ''), etapa_fenologica:etapaDeNotas(grupo.notas || ''),
-      soluciones:soluciones.length ? soluciones : [{ nombre:'A', productos:[{ nombre:'', cantidad:'', unidad:'kg', modo:'por_tanque' }] }],
+      soluciones:soluciones.length ? soluciones : [{ nombre:'A', productos:[productoVacio()] }],
     })
     setDetalle(null)
     setModal(true)
@@ -586,7 +673,7 @@ export default function Fertilizaciones({ campoActivo }) {
       fecha_fin:plan.fecha_fin || sumarDias(hoy(), 6), nombre_plan:plan.nombre || '', frecuencia:plan.frecuencia || 'semanal',
       dia_semana:String(plan.dia_semana ?? 1), tanque_litros:String(plan.tanque_litros || 200),
       tanques_cantidad:String(plan.tanques_cantidad || 1), bloques_ids:[plan.bloque_id], notas:notasVisibles(plan.notas || ''), etapa_fenologica:etapaDeNotas(plan.notas || ''),
-      soluciones:Array.isArray(plan.soluciones) && plan.soluciones.length ? plan.soluciones : [{ nombre:'A', productos:[{ nombre:'', cantidad:'', unidad:'kg', modo:'por_tanque' }] }],
+      soluciones:Array.isArray(plan.soluciones) && plan.soluciones.length ? plan.soluciones : [{ nombre:'A', productos:[productoVacio()] }],
     })
     setModal(true)
   }
@@ -926,7 +1013,7 @@ export default function Fertilizaciones({ campoActivo }) {
       fecha:fechaInicio, fecha_fin:sumarDias(fechaInicio, 6), nombre_plan:plan.nombre || '', frecuencia:'semanal',
       dia_semana:String(plan.dia_semana ?? 1), tanque_litros:String(plan.tanque_litros || 200),
       tanques_cantidad:String(plan.tanques_cantidad || 1), bloques_ids:(relacionados.length ? relacionados : [plan]).map(item => item.bloque_id),
-      notas:notasVisibles(plan.notas || ''), etapa_fenologica:etapaDeNotas(plan.notas || ''), soluciones:Array.isArray(plan.soluciones) && plan.soluciones.length ? plan.soluciones : [{ nombre:'A', productos:[{ nombre:'', cantidad:'', unidad:'kg', modo:'por_tanque' }] }],
+      notas:notasVisibles(plan.notas || ''), etapa_fenologica:etapaDeNotas(plan.notas || ''), soluciones:Array.isArray(plan.soluciones) && plan.soluciones.length ? plan.soluciones : [{ nombre:'A', productos:[productoVacio()] }],
     })
     setModal(true)
   }
@@ -951,7 +1038,7 @@ export default function Fertilizaciones({ campoActivo }) {
       bloques_ids:seleccionados.map(item => item.bloque_id),
       notas:`Aplicación del plan: ${plan.nombre || 'Plan semanal'}`,
       etapa_fenologica:etapaDeNotas(plan.notas || ''),
-      soluciones:Array.isArray(plan.soluciones) && plan.soluciones.length ? plan.soluciones : [{ nombre:'A', productos:[{ nombre:'', cantidad:'', unidad:'kg', modo:'por_tanque' }] }],
+      soluciones:Array.isArray(plan.soluciones) && plan.soluciones.length ? plan.soluciones : [{ nombre:'A', productos:[productoVacio()] }],
     })
     setModal(true)
   }
@@ -984,51 +1071,15 @@ export default function Fertilizaciones({ campoActivo }) {
         {!schemaPlanesDisponible && <div className="ui-9536bb">Los planes diarios y semanales se habilitaran después de ejecutar el SQL preparado para Supabase.</div>}
 
         {can.create && (
-          <section className="fert-modes" aria-label="¿Qué querés hacer?">
-            <button type="button" className="fert-mode fert-mode--done" onClick={() => abrirModal('aplicacion')}>
-              <span className="fert-mode__icon" aria-hidden="true"><i className="ti ti-droplet-filled" /></span>
-              <span className="fert-mode__text"><strong>Registrar aplicación realizada</strong><small>Ya se aplicó en el campo. Descuenta stock y suma al historial del bloque.</small></span>
-              <i className="ti ti-arrow-right fert-mode__go" aria-hidden="true" />
-            </button>
-            {schemaPlanesDisponible && (
-              <button type="button" className="fert-mode fert-mode--plan" onClick={() => abrirModal('plan')}>
-                <span className="fert-mode__icon" aria-hidden="true"><i className="ti ti-calendar-event" /></span>
-                <span className="fert-mode__text"><strong>Preparar plan semanal</strong><small>Programar para más adelante. Se guarda como pendiente y avisa en Agenda.</small></span>
-                <i className="ti ti-arrow-right fert-mode__go" aria-hidden="true" />
-              </button>
-            )}
-          </section>
+          <div className="fert-acciones">
+            <button type="button" className="fert-acciones__principal" onClick={() => abrirModal('aplicacion')}><i className="ti ti-plus" aria-hidden="true" />Registrar aplicación</button>
+            {schemaPlanesDisponible && <button type="button" className="fert-acciones__plan" onClick={() => abrirModal('plan')}><i className="ti ti-calendar-plus" aria-hidden="true" />Programar</button>}
+          </div>
         )}
 
-        <div className="ui-9e5e94" style={{ gridTemplateColumns:isMobile ? '1fr 1fr' : 'repeat(4, minmax(0, 1fr))' }}>
-          <div className="nutrition-card ui-9128d9" style={{ ...card }}>
-            <div className="ui-5e0192">APLICACIONES</div>
-            <div className="ui-0fd91a">{fmtNum(registrosActivos.length)}</div>
-            <div className="ui-d3e9cf">registros guardados</div>
-          </div>
-          <div className="bl-card ui-9128d9">
-            <div className="ui-5e0192">BLOQUES APLICADOS</div>
-            <div className="ui-0fd91a">{fmtNum(totalBloquesAplicados)}</div>
-            <div className="ui-5e0192">con fertilización</div>
-          </div>
-          <div className="bl-card ui-9128d9">
-            <div className="ui-5e0192">ÚLTIMA FECHA</div>
-            <div className="ui-02cbdf">{ultimaFecha ? fmtFecha(ultimaFecha) : '-'}</div>
-            <div className="ui-5e0192">última aplicación</div>
-          </div>
-          <div className="bl-card ui-9128d9">
-            <div className="ui-5e0192">BLOQUES ACTIVOS</div>
-            <div className="ui-0fd91a">{fmtNum(bloques.length)}</div>
-            <div className="ui-5e0192">disponibles</div>
-          </div>
-        </div>
-
-        {schemaPlanesDisponible && (
+        {schemaPlanesDisponible && planesOrdenados.length > 0 && (
           <section className="fert-plans" aria-label="Planes programados">
             <div className="fert-section-head"><div><span>PLANES PROGRAMADOS</span><h2>Próximos</h2></div><b className="fert-count">{planesOrdenados.length}</b></div>
-            {planesOrdenados.length === 0 ? (
-              <div className="fert-empty"><i className="ti ti-calendar-event" aria-hidden="true" /><p>Todavía no hay planes programados. Preparalos con anticipación y marcalos como aplicados cuando se hagan.</p></div>
-            ) : (
               <div className="fert-plans__list">
                 {planesOrdenados.map(plan => {
                   const tanques = Number(plan.tanques_cantidad) || 1
@@ -1052,7 +1103,26 @@ export default function Fertilizaciones({ campoActivo }) {
                   )
                 })}
               </div>
-            )}
+          </section>
+        )}
+
+        {can.create && mezclas.length > 0 && (
+          <section className="fert-mezclas" aria-label="Mezclas recientes">
+            <div className="fert-section-head"><div><span>REPETÍ EN UN TOQUE</span><h2>Tus últimas mezclas</h2></div></div>
+            <div className="fert-mezclas__lista">
+              {mezclas.map(mezcla => (
+                <button type="button" className="fert-mezcla" key={mezcla.key} onClick={() => usarMezcla(mezcla)}>
+                  <span className="fert-mezcla__productos">
+                    {mezcla.productos.slice(0, 3).map((p, i) => <span key={i}><strong>{p.nombre}</strong><em>{p.dosis}</em></span>)}
+                    {mezcla.productos.length > 3 && <small>y {mezcla.productos.length - 3} más</small>}
+                  </span>
+                  <span className="fert-mezcla__pie">
+                    <small>{fmtNum(mezcla.tanques)} × {fmtNum(mezcla.litros)} L · {fmtFecha(mezcla.fecha)}{mezcla.codigos.length ? ` · ${mezcla.codigos.join(', ')}` : ''}</small>
+                    <b>Usar<i className="ti ti-arrow-right" aria-hidden="true" /></b>
+                  </span>
+                </button>
+              ))}
+            </div>
           </section>
         )}
 
@@ -1109,6 +1179,7 @@ export default function Fertilizaciones({ campoActivo }) {
           open={modal}
           bloques={bloques}
           productos={productos}
+          uso={usoProductos}
           form={form}
           setForm={setForm}
           onClose={() => setModal(false)}
