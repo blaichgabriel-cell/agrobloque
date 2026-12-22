@@ -196,6 +196,18 @@ Anotar dónde se pierde o pide ayuda.
 - Definir y anotar fuera del repo: frecuencia, cuánto tiempo se conservan, quién puede acceder a ellos y qué se hace si un cliente borra información.
 - El respaldo contiene usuarios y datos: nunca se sube a GitHub.
 
+### 7.A Pendientes con usuarios reales
+
+Cambios que ya están en producción y falta probar dentro de la app:
+
+- [ ] Guardar un registro cualquiera y subir una factura (desde el 2026-11-06).
+- [ ] Guardar una nota de asistencia y un ajuste de inventario (desde el 2026-11-18).
+- [ ] Registrar, editar y anular una fumigación como administrador, operador y lectura (desde el 2026-11-23).
+- [ ] Editar y anular una fertilización en un bloque con plantación activa: el consumo valorizado solo se probó en local (desde el 2026-11-23).
+- [ ] Abrir «Qué está fallando» como administrador general, y provocar un error como operador y como lectura (desde el 2026-11-25).
+
+Decisión pendiente: si el permiso «editar» debe alcanzar para reemplazar los bloques y productos de una fumigación. Hoy también exige «eliminar».
+
 ## 8. Registro de resultados
 
 Copiar esta tabla fuera del repo para cada vuelta de pruebas.
