@@ -10,3 +10,6 @@ respaldo-*/
 volcado-*/
 Respaldos AgroBloque/
 *.dump
+
+# Precios, contratos y datos privados: el repositorio es publico
+_privado/
