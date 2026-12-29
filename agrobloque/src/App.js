@@ -368,9 +368,9 @@ function AppLayout({ campoActivo, setCampoActivo, isGuest = false, role, organiz
             <Route path="/historial" element={<ProtectedRoute role={effectiveRole} moduleKey="historial"><Historial campoActivo={campoActivo}/></ProtectedRoute>}/>
             <Route path="/mapa" element={<ProtectedRoute role={effectiveRole} moduleKey="mapa"><Mapa campoActivo={campoActivo}/></ProtectedRoute>}/>
             <Route path="/bloque/:id" element={<ProtectedRoute role={effectiveRole} moduleKey="mapa"><FichaBloque/></ProtectedRoute>}/>
-            <Route path="/agenda" element={<ProtectedRoute role={effectiveRole} moduleKey="agenda"><Agenda/></ProtectedRoute>}/>
+            <Route path="/agenda" element={<ProtectedRoute role={effectiveRole} moduleKey="agenda"><Agenda campoActivo={campoActivo}/></ProtectedRoute>}/>
             <Route path="/notas" element={<Navigate to="/agenda" replace/>}/>
-            <Route path="/calendario" element={<ProtectedRoute role={effectiveRole} moduleKey="agenda"><Calendario/></ProtectedRoute>}/>
+            <Route path="/calendario" element={<ProtectedRoute role={effectiveRole} moduleKey="agenda"><Calendario campoActivo={campoActivo}/></ProtectedRoute>}/>
             <Route path="/vivero" element={<ProtectedRoute role={effectiveRole} moduleKey="vivero"><Vivero/></ProtectedRoute>}/>
             <Route path="/asistencia" element={isGuest ? <Navigate to="/"/> : <ProtectedRoute role={effectiveRole} moduleKey="asistencia"><Asistencia/></ProtectedRoute>}/>
             <Route path="/cosecha" element={<ProtectedRoute role={effectiveRole} moduleKey="cosecha"><Cosecha campoActivo={campoActivo}/></ProtectedRoute>}/>
