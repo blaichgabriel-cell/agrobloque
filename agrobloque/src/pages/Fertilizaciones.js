@@ -1,5 +1,5 @@
 import { Skeleton } from '../components/UI'
-import UnifiedFormModal, { ModalSection, ModalGrid, ModalField, DateQuickField, BlockChips, resumenPie, fechaIso } from '../components/UnifiedFormModal'
+import UnifiedFormModal, { ModalSection, ModalGrid, ModalField, DateQuickField, BlockChips, ModalGroup, ChoiceChips, resumenPie, fechaIso } from '../components/UnifiedFormModal'
 import { toast } from 'sonner'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
@@ -11,6 +11,9 @@ import { useNavigate } from 'react-router-dom'
 import { useAccionNueva } from '../lib/useAccionNueva'
 
 const UNIDADES = ['kg', 'g', 'cc', 'ml', 'L', 'unidad']
+// Cómo se guarda cada unidad en el inventario (igual que al crear un producto desde Inventario).
+const UNIDAD_INVENTARIO = { kg:'kg', g:'gramos', L:'litros', cc:'cc', unidad:'unidades' }
+const CATEGORIAS_NUEVAS = [{ value:'Fertilizante', label:'Fertilizante' }, { value:'Foliar', label:'Foliar' }, { value:'Hidrosoluble', label:'Hidrosoluble' }]
 const hoy = () => fechaIso(0)
 const fmtNum = (n) => Number(n || 0).toLocaleString('es-PY')
 const fmtFecha = (fecha) => fecha ? new Date(`${fecha}T00:00:00`).toLocaleDateString('es-PY') : '-'
@@ -153,32 +156,95 @@ const mezclasRecientes = (grupos, productos, maximo = 3) => {
   return lista
 }
 
-// Productos como botones: primero los que más se usan; el buscador encuentra el resto o permite anotar uno sin inventario.
-function SelectorProductos({ opciones, elegidos, uso, onElegir, onLibre }) {
+// Producto que no está en la lista: se anota solo para esta mezcla o, si se marca, también queda creado en el inventario.
+function ProductoNuevo({ nombreInicial, productos, puedeCrear, onElegir, onLibre, onCrear, onCerrar }) {
+  const [nombre, setNombre] = useState(nombreInicial)
+  const [unidad, setUnidad] = useState('kg')
+  const [guardarlo, setGuardarlo] = useState(false)
+  const [categoria, setCategoria] = useState('Fertilizante')
+  const [guardando, setGuardando] = useState(false)
+  const [error, setError] = useState('')
+  const existente = productos.find(p => p.nombre.trim().toLowerCase() === nombre.trim().toLowerCase())
+
+  const agregar = async () => {
+    if (guardando) return
+    if (!nombre.trim()) return setError('Escribí el nombre del producto.')
+    if (existente) { onElegir(existente); return onCerrar() }
+    if (!guardarlo) { onLibre(nombre.trim(), unidad); return onCerrar() }
+    setGuardando(true); setError('')
+    try {
+      const creado = await onCrear({ nombre:nombre.trim(), unidad, categoria })
+      onElegir(creado)
+      onCerrar()
+    } catch (e) {
+      setError(`No se pudo guardar en el inventario: ${e.message || 'error desconocido'}`)
+      setGuardando(false)
+    }
+  }
+  // Enter agrega el producto; no tiene que guardar toda la fertilización.
+  const alTeclear = (event) => {
+    if (event.key === 'Enter' && event.target.tagName === 'INPUT') { event.preventDefault(); event.stopPropagation(); agregar() }
+  }
+
+  return (
+    <div className="apple-subpanel" data-tone="agua" role="group" aria-label="Producto nuevo" onKeyDown={alTeclear}>
+      <ModalField label="Nombre del producto"><input className="apple-control" autoFocus value={nombre} onChange={e => { setNombre(e.target.value); setError('') }} placeholder="Ej: Nitrato de potasio" maxLength={120} /></ModalField>
+      {existente
+        ? <p className="apple-note">Ya está en el inventario: se va a usar ese y descuenta stock.</p>
+        : <>
+          <ModalGroup label="Unidad">
+            <ChoiceChips wrap label="Unidad" value={unidad} onChange={setUnidad} options={Object.keys(UNIDAD_INVENTARIO).map(u => ({ value:u, label:u }))} />
+          </ModalGroup>
+          {puedeCrear && <label className="apple-check">
+            <input type="checkbox" checked={guardarlo} onChange={e => setGuardarlo(e.target.checked)} />
+            <span>Guardarlo también en el inventario</span>
+          </label>}
+          {guardarlo && <ModalGroup label="Categoría">
+            <ChoiceChips wrap label="Categoría" value={categoria} onChange={setCategoria} options={CATEGORIAS_NUEVAS} />
+          </ModalGroup>}
+          <small className="apple-field__hint">{guardarlo ? 'Queda con stock 0 hasta que cargues una compra.' : 'No descuenta stock. La próxima vez aparece en la lista.'}</small>
+        </>}
+      {error && <p className="apple-note is-danger" role="alert">{error}</p>}
+      <div className="apple-subpanel__actions">
+        <button type="button" className="apple-btn apple-btn--ghost" onClick={onCerrar} disabled={guardando}>Cancelar</button>
+        <button type="button" className="apple-btn apple-btn--primary" onClick={agregar} disabled={guardando} aria-busy={guardando || undefined}>
+          {guardando && <span className="apple-spinner" aria-hidden="true" />}<span>{guardando ? 'Guardando…' : 'Agregar a la mezcla'}</span>
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// Productos como botones: primero los que más se usan; después los anotados antes sin inventario y, al final, «Producto nuevo».
+function SelectorProductos({ opciones, productos, sueltos, elegidos, nombresElegidos, uso, puedeCrear, onElegir, onLibre, onCrear }) {
   const [busqueda, setBusqueda] = useState('')
   const [todos, setTodos] = useState(false)
+  const [nuevo, setNuevo] = useState(null)
   const termino = busqueda.trim().toLowerCase()
   const disponibles = opciones
     .filter(p => !elegidos.has(p.id))
     .sort((a, b) => (uso.get(b.id) || 0) - (uso.get(a.id) || 0) || a.nombre.localeCompare(b.nombre))
   const coinciden = termino ? disponibles.filter(p => p.nombre.toLowerCase().includes(termino)) : disponibles
   const visibles = termino || todos ? coinciden : coinciden.slice(0, 6)
-  const existe = opciones.some(p => p.nombre.toLowerCase() === termino)
+  const anotados = sueltos.filter(p => !nombresElegidos.has(p.nombre.toLowerCase()) && (!termino || p.nombre.toLowerCase().includes(termino))).slice(0, termino || todos ? 20 : 4)
+  const existe = productos.some(p => p.nombre.toLowerCase() === termino) || sueltos.some(p => p.nombre.toLowerCase() === termino)
   const elegir = (accion) => { accion(); setBusqueda('') }
   return (
     <div className="fert-picker">
       <label className="apple-search"><i className="ti ti-search" aria-hidden="true" /><span className="ag-sr-only">Buscar producto</span><input className="apple-bare" value={busqueda} onChange={e => setBusqueda(e.target.value)} placeholder="Buscar producto" enterKeyHint="search" /></label>
       <div className="fert-picker__lista" role="group" aria-label="Productos para agregar">
         {visibles.map(p => <button type="button" key={p.id} className="apple-chip fert-picker__chip" onClick={() => elegir(() => onElegir(p))}><i className="ti ti-plus" aria-hidden="true" /><span>{p.nombre}</span><small>{fmtNum(p.stock_actual)} {p.unidad || ''}</small></button>)}
+        {anotados.map(p => <button type="button" key={`suelto-${p.nombre}`} className="apple-chip fert-picker__chip" onClick={() => elegir(() => onLibre(p.nombre, p.unidad))}><i className="ti ti-plus" aria-hidden="true" /><span>{p.nombre}</span><small>sin inventario</small></button>)}
         {!termino && !todos && coinciden.length > visibles.length && <button type="button" className="apple-chip apple-chip--action" onClick={() => setTodos(true)}>Ver todos ({coinciden.length})</button>}
-        {termino && !existe && <button type="button" className="apple-chip apple-chip--action" onClick={() => elegir(() => onLibre(busqueda.trim()))}><i className="ti ti-pencil-plus" aria-hidden="true" />Anotar «{busqueda.trim()}» sin inventario</button>}
+        {nuevo === null && <button type="button" className="apple-chip apple-chip--action" onClick={() => setNuevo(busqueda.trim())}><i className="ti ti-pencil-plus" aria-hidden="true" />{termino && !existe ? `Agregar «${busqueda.trim()}»` : 'Producto nuevo'}</button>}
       </div>
+      {nuevo !== null && <ProductoNuevo nombreInicial={nuevo} productos={productos} puedeCrear={puedeCrear} onElegir={p => elegir(() => onElegir(p))} onLibre={(nombre, unidad) => elegir(() => onLibre(nombre, unidad))} onCrear={onCrear} onCerrar={() => setNuevo(null)} />}
     </div>
   )
 }
 
 // Cuerpo del formulario: se monta solo mientras la ventana está abierta, así que su estado (modo avanzado) empieza limpio cada vez.
-function CuerpoFertilizacion({ bloques, productos, uso, form, setForm }) {
+function CuerpoFertilizacion({ bloques, productos, sueltos, uso, puedeCrear, onCrear, form, setForm }) {
   const esSemana = form.tipo === 'plan' || form.es_semanal
   const [avanzado, setAvanzado] = useState(() => esSemana || Boolean(form.plan_id || form.edit_grupo || form.edit_plan_id) || form.soluciones.length > 1 || form.soluciones.some(sol => sol.productos.some(p => p.modo === 'por_planta')))
   const [recien, setRecien] = useState('')
@@ -409,17 +475,22 @@ function CuerpoFertilizacion({ bloques, productos, uso, form, setForm }) {
                 {conSelector
                   ? <SelectorProductos
                       opciones={fertilizantes}
+                      productos={productos}
+                      sueltos={sueltos}
                       elegidos={new Set(filas.map(({ p }) => p.producto_id).filter(Boolean))}
+                      nombresElegidos={new Set(filas.map(({ p }) => String(p.nombre || '').trim().toLowerCase()))}
                       uso={uso}
+                      puedeCrear={puedeCrear}
+                      onCrear={onCrear}
                       onElegir={prod => agregarProducto(si, { producto_id:prod.id, nombre:prod.nombre, unidad:UNIDADES.includes(normalizarUnidad(prod.unidad)) ? normalizarUnidad(prod.unidad) : 'kg' })}
-                      onLibre={nombre => agregarProducto(si, { nombre, libre:true })}
+                      onLibre={(nombre, unidad) => agregarProducto(si, { nombre, libre:true, unidad:UNIDADES.includes(unidad) ? unidad : 'kg' })}
                     />
                   : <button type="button" className="apple-add" onClick={() => setAbierto(si)}><i className="ti ti-plus" aria-hidden="true" />Agregar producto</button>}
               </div>
             )
           })}
         </div>
-        {fertilizantes.length === 0 && <p className="apple-note is-warn">No hay fertilizantes clasificados. Revisá la categoría del producto en Inventario o escribí el nombre en el buscador.</p>}
+        {fertilizantes.length === 0 && <p className="apple-note is-warn">No hay fertilizantes clasificados. Tocá «Producto nuevo» para anotar uno.</p>}
         {avanzado && <button type="button" className="apple-link" onClick={agregarSolucion}>+ Agregar otra solución (B, C…)</button>}
         {!esSemana && form.estado !== 'suspendida' && !form.edit_grupo && productosQueNoAlcanzan(form, productos, bloques).map(({ prod, usado }) => <div className="apple-row__alert" role="status" key={prod.id}><i className="ti ti-alert-triangle" aria-hidden="true" /><span>Falta producto: de {prod.nombre} hay {fmtNum(prod.stock_actual)} {prod.unidad || ''} y esta aplicación usa {fmtNum(usado)} {prod.unidad || ''}. Se guardará igual, el stock quedará en 0 y te avisaremos para registrar la compra pendiente.</span></div>)}
       </ModalSection>
@@ -433,7 +504,7 @@ function CuerpoFertilizacion({ bloques, productos, uso, form, setForm }) {
   )
 }
 
-function ModalFertilizacion({ open = true, bloques, productos, uso, form, setForm, onClose, onSave, saving, error }) {
+function ModalFertilizacion({ open = true, bloques, productos, sueltos, uso, puedeCrear, onCrear, form, setForm, onClose, onSave, saving, error }) {
   const esSemana = form.tipo === 'plan' || form.es_semanal
   const titulo = esSemana ? (form.edit_grupo || form.edit_plan_id ? 'Editar plan semanal' : 'Preparar plan semanal') : form.edit_grupo ? 'Corregir aplicación' : form.plan_id ? 'Registrar aplicación del plan' : 'Registrar aplicación realizada'
   const volumen = Number(form.tanque_litros || 0) * Number(form.tanques_cantidad || 0)
@@ -456,12 +527,13 @@ function ModalFertilizacion({ open = true, bloques, productos, uso, form, setFor
         { n: nProductos, texto: 'productos', uno: 'producto' },
         { n: volumen > 0 ? fmtNum(volumen) : '', texto: 'L' },
       ]) || 'Elegí los bloques para empezar'}
-    >{() => <CuerpoFertilizacion bloques={bloques} productos={productos} uso={uso} form={form} setForm={setForm} />}</UnifiedFormModal>
+    >{() => <CuerpoFertilizacion bloques={bloques} productos={productos} sueltos={sueltos} uso={uso} puedeCrear={puedeCrear} onCrear={onCrear} form={form} setForm={setForm} />}</UnifiedFormModal>
   )
 }
 
 export default function Fertilizaciones({ campoActivo }) {
   const can = useCan('plan_nutricional')
+  const canInventario = useCan('inventario')
   const navigate = useNavigate()
   const [bloques, setBloques] = useState([])
   const [productos, setProductos] = useState([])
@@ -584,6 +656,41 @@ export default function Fertilizaciones({ campoActivo }) {
     })))
     return uso
   }, [registros])
+  // Productos anotados antes sin inventario: quedan a mano para no escribirlos de nuevo.
+  const sueltos = useMemo(() => {
+    const enInventario = new Set(productos.map(p => p.nombre.trim().toLowerCase()))
+    const lista = new Map()
+    ;[...registros.filter(r => !r.anulada), ...planes].forEach(r => (r.soluciones || []).forEach(sol => (sol.productos || []).forEach(p => {
+      const nombre = String(p.nombre || '').trim()
+      const clave = nombre.toLowerCase()
+      if (p.producto_id || !nombre || enInventario.has(clave)) return
+      const anterior = lista.get(clave)
+      if (anterior) anterior.veces += 1
+      else lista.set(clave, { nombre, unidad:p.modo === 'por_planta' ? (p.unidad_dosis || p.unidad) : p.unidad, veces:1 })
+    })))
+    return [...lista.values()].sort((a, b) => b.veces - a.veces)
+  }, [registros, planes, productos])
+
+  // Alta mínima en Inventario sin salir del formulario: stock 0 hasta que se cargue una compra.
+  const crearProducto = async ({ nombre, unidad, categoria }) => {
+    let { data:existente } = await supabase.from('categorias_producto').select('id').eq('nombre', categoria).limit(1)
+    let categoria_id = existente?.[0]?.id
+    if (!categoria_id) {
+      const { data:creada, error:categoriaError } = await supabase.from('categorias_producto').insert({ nombre:categoria }).select('id').single()
+      if (categoriaError || !creada) throw categoriaError || new Error('No se pudo crear la categoría.')
+      categoria_id = creada.id
+    }
+    const { data:creado, error:productoError } = await supabase.from('productos')
+      .insert({ nombre, categoria_id, principio_activo:null, unidad:UNIDAD_INVENTARIO[unidad], stock_actual:0, stock_minimo:0, carencia_dias:0, notas:null })
+      .select('id').single()
+    if (productoError || !creado) throw productoError || new Error('Revisá tu permiso de crear en Inventario.')
+    const producto = { id:creado.id, nombre, unidad:UNIDAD_INVENTARIO[unidad], stock_actual:0, stock_minimo:0, activo:true, categorias_producto:{ nombre:categoria } }
+    setProductos(actuales => [...actuales, producto].sort((a, b) => a.nombre.localeCompare(b.nombre)))
+    await registrarAuditoria({ accion:'Registro producto', modulo:'Inventario', tabla:'productos', registroId:creado.id, detalle:`${nombre} - creado desde Fertilizaciones` })
+    toast.success('Producto guardado en el inventario', { description:nombre })
+    return producto
+  }
+
   const planesVigentes = useMemo(() => {
     const recetas = new Map()
     planes.forEach(plan => {
@@ -1179,6 +1286,9 @@ export default function Fertilizaciones({ campoActivo }) {
           open={modal}
           bloques={bloques}
           productos={productos}
+          sueltos={sueltos}
+          puedeCrear={canInventario.create}
+          onCrear={crearProducto}
           uso={usoProductos}
           form={form}
           setForm={setForm}
